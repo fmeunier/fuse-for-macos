@@ -206,6 +206,9 @@
 		F19210013B02000100F19200 /* FuseDisplayPixelConversionTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F19210023B02000100F19200 /* FuseDisplayPixelConversionTests.m */; };
 		F19210033B02000100F19200 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B7A1C42D3A78F00000C0DE01 /* Metal.framework */; };
 		C0DE00033A78000000C0DE01 /* FuseQuickLookImageTests.m in Sources */ = {isa = PBXBuildFile; fileRef = C0DE00143A78000000C0DE01 /* FuseQuickLookImageTests.m */; };
+		E2A100013B03000100E2A100 /* FuseEZXTests.m in Sources */ = {isa = PBXBuildFile; fileRef = E2A100023B03000100E2A100 /* FuseEZXTests.m */; };
+		E2A100033B03000100E2A100 /* LibspectrumMetadataImporter.m in Sources */ = {isa = PBXBuildFile; fileRef = B7A1C10D3A75380000C0DE01 /* LibspectrumMetadataImporter.m */; };
+		E2A100043B03000100E2A100 /* CoreServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B7A1C1143A75380000C0DE01 /* CoreServices.framework */; };
 		C0DE00043A78000000C0DE01 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1058C7A1FEA54F0111CA2CBB /* Cocoa.framework */; };
 		C0DE00053A78000000C0DE01 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 29B97325FDCFA39411CA2CEA /* Foundation.framework */; };
 		C0DE00063A78000000C0DE01 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DE00163A78000000C0DE01 /* XCTest.framework */; };
@@ -532,6 +535,7 @@
 		F19210023B02000100F19200 /* FuseDisplayPixelConversionTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = FuseDisplayPixelConversionTests.m; sourceTree = "<group>"; };
 		F19210043B02000100F19200 /* DisplayPixelConversion.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DisplayPixelConversion.h; sourceTree = "<group>"; };
 		C0DE00143A78000000C0DE01 /* FuseQuickLookImageTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = FuseQuickLookImageTests.m; sourceTree = "<group>"; };
+		E2A100023B03000100E2A100 /* FuseEZXTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = FuseEZXTests.m; sourceTree = "<group>"; };
 		C0DE00153A78000000C0DE01 /* FuseQuickLookTests-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "FuseQuickLookTests-Info.plist"; sourceTree = "<group>"; };
 		C0DE00913A78000000C0DE01 /* FuseQuickLookTestsPaths.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = FuseQuickLookTestsPaths.xcconfig; sourceTree = "<group>"; };
 		C0DE00923A78000000C0DE01 /* FuseQuickLookExtensionPaths.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = FuseQuickLookExtensionPaths.xcconfig; sourceTree = "<group>"; };
@@ -1055,6 +1059,7 @@
 				C0DE00053A78000000C0DE01 /* Foundation.framework in Frameworks */,
 				C0DE00063A78000000C0DE01 /* XCTest.framework in Frameworks */,
 				F19210033B02000100F19200 /* Metal.framework in Frameworks */,
+				E2A100043B03000100E2A100 /* CoreServices.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1673,6 +1678,7 @@
 			isa = PBXGroup;
 			children = (
 				C0DE00143A78000000C0DE01 /* FuseQuickLookImageTests.m */,
+				E2A100023B03000100E2A100 /* FuseEZXTests.m */,
 				F19210023B02000100F19200 /* FuseDisplayPixelConversionTests.m */,
 				0DI0010A3A7A00000C0DE01 /* FuseQuickLookPreviewTests.m */,
 				D0M0010A3A79000000C0DE01 /* FuseQuickLookThumbnailTests.m */,
@@ -2660,6 +2666,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0DE00033A78000000C0DE01 /* FuseQuickLookImageTests.m in Sources */,
+				E2A100013B03000100E2A100 /* FuseEZXTests.m in Sources */,
+				E2A100033B03000100E2A100 /* LibspectrumMetadataImporter.m in Sources */,
 				F19210013B02000100F19200 /* FuseDisplayPixelConversionTests.m in Sources */,
 				C0DE00023A78000000C0DE01 /* FuseQuickLookImage.m in Sources */,
 				0DI0000D3A7A00000C0DE01 /* FuseQuickLookPreview.m in Sources */,

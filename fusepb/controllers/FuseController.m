@@ -253,7 +253,8 @@ static const NSTimeInterval sparkle_updater_start_delay = 0.5;
 
     sparkleUpdaterStarted = NO;
 
-    snapFileTypes = [NSMutableArray arrayWithObjects:@"mgtsnp", @"MGTSNP",
+    snapFileTypes = [NSMutableArray arrayWithObjects:@"ezx", @"EZX",
+                      @"mgtsnp", @"MGTSNP",
                       @"s", @"S", @"slt", @"SLT", @"sna", @"SNA",
                       @"snapshot", @"SNAPSHOT", @"sp", @"SP", @"szx",
                       @"SZX", @"zx-state", @"ZX-STATE", @"snp", @"SNP",

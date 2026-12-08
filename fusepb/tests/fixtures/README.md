@@ -1,5 +1,32 @@
 # Quick Look Fixtures
 
+## EmuZWin EZX snapshots
+
+`screen.ezx` and `screen-packed.ezx` contain the same synthetic 48K machine
+state and a screen of alternating bright-white and black vertical pixels.
+`truncated.ezx` contains only the first 32 bytes of the plain snapshot and must
+be rejected without producing an image or metadata.
+
+These files contain no third-party ROM or game data. The embedded synthetic ROM
+runs `DI; JP 0`, PC is zero, and SP is 0xfffe. The packed fixture uses literal-only
+UCL NRV2E encoding in two independent blocks (not gzip or zlib); the 48K machine
+selector is in the second block. Literal-only encoding is deliberately larger
+than the plain file, but exercises the same decoder as compressed EmuZWin files.
+
+Regenerate or verify the fixtures from the repository root:
+
+```sh
+python3 fusepb/tests/fixtures/generate_ezx.py
+python3 fusepb/tests/fixtures/generate_ezx.py --check
+```
+
+`FuseEZXTests` covers snapshot identification/state, exact screen extraction,
+preview/thumbnail rendering, Spotlight metadata, invalid input and shared type
+registrations. EZX is read-only; native snapshot Save As still offers only SZX,
+Z80 and SNA.
+
+## Existing screen and tape fixtures
+
 `keyboard-inlay.tzx` is a clean Quick Look regression fixture for tape inlay extraction.
 
 Provenance:

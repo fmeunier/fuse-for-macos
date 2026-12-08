@@ -168,6 +168,23 @@
 		<dict>
 			<key>CFBundleTypeExtensions</key>
 			<array>
+				<string>ezx</string>
+				<string>EZX</string>
+			</array>
+			<key>CFBundleTypeIconFile</key>
+			<string>szx</string>
+			<key>CFBundleTypeName</key>
+			<string>ZX Spectrum EmuZWin Snapshot</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>net.sourceforge.projects.fuse-emulator.ezx</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
 				<string>szx</string>
 				<string>SZX</string>
 				<string>zx-state</string>
@@ -885,6 +902,25 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>sp</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>net.sourceforge.projects.fuse-emulator.Snapshot</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>ZX Spectrum EmuZWin Snapshot</string>
+			<key>UTTypeIconFile</key>
+			<string>szx</string>
+			<key>UTTypeIdentifier</key>
+			<string>net.sourceforge.projects.fuse-emulator.ezx</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ezx</string>
 				</array>
 			</dict>
 		</dict>

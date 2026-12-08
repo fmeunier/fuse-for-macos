@@ -21,6 +21,7 @@
 				<string>net.sourceforge.projects.fuse-emulator.d80</string>
 				<string>net.sourceforge.projects.fuse-emulator.dck</string>
 				<string>net.sourceforge.projects.fuse-emulator.dsk</string>
+				<string>net.sourceforge.projects.fuse-emulator.ezx</string>
 				<string>net.sourceforge.projects.fuse-emulator.hdf</string>
 				<string>net.sourceforge.projects.fuse-emulator.img</string>
 				<string>net.sourceforge.projects.fuse-emulator.ltp</string>
@@ -326,6 +327,23 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>sp</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>net.sourceforge.projects.fuse-emulator.Snapshot</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>ZX Spectrum EmuZWin Snapshot</string>
+			<key>UTTypeIdentifier</key>
+			<string>net.sourceforge.projects.fuse-emulator.ezx</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ezx</string>
 				</array>
 			</dict>
 		</dict>
