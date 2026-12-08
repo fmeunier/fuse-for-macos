@@ -150,9 +150,22 @@ files before committing:
   fusepb/generate.pl
   fusepb/libspectrum.h
 
+The build uses the configured header staged by build-libspectrum.sh. To refresh
+its checked-in compatibility snapshot using the local generator, run from the
+repository root:
+
+  FUSE_DEPS_ROOT="$PWD/fusepb/deps" perl -p fusepb/generate.pl \
+    fusepb/deps/libspectrum/libspectrum.h.in > fusepb/libspectrum.h.tmp && \
+    mv fusepb/libspectrum.h.tmp fusepb/libspectrum.h
+
+Also update fusepb/xcfilelists/build-libspectrum-inputs.xcfilelist when library
+sources or headers are added or removed, so Xcode reruns the dependency build
+when those inputs change. List source inputs, not build-generated accessors.
+
 Then verify with:
 
   make fuse
+  make test
 
 Updating Fuse upstream
 
