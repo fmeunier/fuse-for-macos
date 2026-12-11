@@ -264,7 +264,6 @@
 		B684A19A0E93A88200A5B097 /* mempool.c in Sources */ = {isa = PBXBuildFile; fileRef = B684A1960E93A88200A5B097 /* mempool.c */; };
 		B684A19E0E93A8CD00A5B097 /* event.c in Sources */ = {isa = PBXBuildFile; fileRef = B684A19D0E93A8CD00A5B097 /* event.c */; };
 		B684A1A00E93A8D700A5B097 /* variable.c in Sources */ = {isa = PBXBuildFile; fileRef = B684A19F0E93A8D700A5B097 /* variable.c */; };
-		B684A1A20E93A8FC00A5B097 /* file.c in Sources */ = {isa = PBXBuildFile; fileRef = B684A1A10E93A8FC00A5B097 /* file.c */; };
 		B688FD9D2F544D6000A08A6D /* ttx2000s.c in Sources */ = {isa = PBXBuildFile; fileRef = B688FD9C2F544D6000A08A6D /* ttx2000s.c */; };
 		B68C32921D3BBEC20082CBD4 /* system_variable.c in Sources */ = {isa = PBXBuildFile; fileRef = B68C32911D3BBEC20082CBD4 /* system_variable.c */; };
 		B68C32961D3BBF2D0082CBD4 /* startup_manager.c in Sources */ = {isa = PBXBuildFile; fileRef = B68C32941D3BBF2D0082CBD4 /* startup_manager.c */; };
@@ -392,6 +391,18 @@
 		A7100000000000000000000B /* tape_block.c in Sources */ = {isa = PBXBuildFile; fileRef = A7200000000000000000000B /* tape_block.c */; };
 		A7100000000000000000000C /* tape_record.c in Sources */ = {isa = PBXBuildFile; fileRef = A7200000000000000000000C /* tape_record.c */; };
 		A7100000000000000000000D /* tape_traps.c in Sources */ = {isa = PBXBuildFile; fileRef = A7200000000000000000000D /* tape_traps.c */; };
+		C11020010000000000000001 /* fuse-config.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000001 /* fuse-config.c */; };
+		C11020010000000000000002 /* fuse-filesystem.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000002 /* fuse-filesystem.c */; };
+		C11020010000000000000003 /* fuse-host.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000003 /* fuse-host.c */; };
+		C11020010000000000000004 /* fuse-operations.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000004 /* fuse-operations.c */; };
+		C11020010000000000000005 /* input_refresh.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000005 /* input_refresh.c */; };
+		C11020010000000000000006 /* keyboard_refresh.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000006 /* keyboard_refresh.c */; };
+		C11020010000000000000007 /* startup_files.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000007 /* startup_files.c */; };
+		C11020010000000000000008 /* drive.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000008 /* drive.c */; };
+		C11020010000000000000009 /* media.c in Sources */ = {isa = PBXBuildFile; fileRef = C11020020000000000000009 /* media.c */; };
+		C1102001000000000000000A /* xxxmmc.c in Sources */ = {isa = PBXBuildFile; fileRef = C1102002000000000000000A /* xxxmmc.c */; };
+		C1102001000000000000000B /* no_widget.c in Sources */ = {isa = PBXBuildFile; fileRef = C1102002000000000000000B /* no_widget.c */; };
+		C1102001000000000000000C /* floatingbus.c in Sources */ = {isa = PBXBuildFile; fileRef = C1102002000000000000000C /* floatingbus.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -710,7 +721,6 @@
 		B684A1970E93A88200A5B097 /* mempool.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = mempool.h; sourceTree = "<group>"; };
 		B684A19D0E93A8CD00A5B097 /* event.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; path = event.c; sourceTree = "<group>"; };
 		B684A19F0E93A8D700A5B097 /* variable.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; path = variable.c; sourceTree = "<group>"; };
-		B684A1A10E93A8FC00A5B097 /* file.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; path = file.c; sourceTree = "<group>"; };
 		B6871C9D04AF7BEF00C24D83 /* compat.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = compat.h; path = compat.h; sourceTree = "<group>"; };
 		B688FD9B2F544D6000A08A6D /* ttx2000s.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ttx2000s.h; sourceTree = "<group>"; };
 		B688FD9C2F544D6000A08A6D /* ttx2000s.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ttx2000s.c; sourceTree = "<group>"; };
@@ -1011,6 +1021,18 @@
 		A7200000000000000000000B /* tape_block.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/tape_block.c; sourceTree = SOURCE_ROOT; };
 		A7200000000000000000000C /* tape_record.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/tape_record.c; sourceTree = SOURCE_ROOT; };
 		A7200000000000000000000D /* tape_traps.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/tape_traps.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000001 /* fuse-config.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/fuse-config.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000002 /* fuse-filesystem.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/fuse-filesystem.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000003 /* fuse-host.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/fuse-host.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000004 /* fuse-operations.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/fuse-operations.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000005 /* input_refresh.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/input_refresh.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000006 /* keyboard_refresh.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/keyboard_refresh.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000007 /* startup_files.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/infrastructure/startup_files.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000008 /* drive.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/peripherals/disk/drive.c; sourceTree = SOURCE_ROOT; };
+		C11020020000000000000009 /* media.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/peripherals/ide/media.c; sourceTree = SOURCE_ROOT; };
+		C1102002000000000000000A /* xxxmmc.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/peripherals/ide/xxxmmc.c; sourceTree = SOURCE_ROOT; };
+		C1102002000000000000000B /* no_widget.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/ui/no_widget.c; sourceTree = SOURCE_ROOT; };
+		C1102002000000000000000C /* floatingbus.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ../fuse/unittests/floatingbus.c; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1247,7 +1269,6 @@
 			isa = PBXGroup;
 			children = (
 				B64BD1130FF6EE77000B82AE /* dir.c */,
-				B684A1A10E93A8FC00A5B097 /* file.c */,
 				B63225EB0C66BA1300BB081B /* osname.c */,
 				B69BE5321660DF5300C5D0CE /* socket.c */,
 				B64BD10B0FF6EE4E000B82AE /* timer.c */,
@@ -1929,6 +1950,18 @@
 				F55985D5038922B901A804BA /* event.c */,
 				F55985D6038922B901A804BA /* event.h */,
 				B62B1A270DD6655800D42AAF /* fuse.c */,
+				C11020020000000000000001 /* fuse-config.c */,
+				C11020020000000000000002 /* fuse-filesystem.c */,
+				C11020020000000000000003 /* fuse-host.c */,
+				C11020020000000000000004 /* fuse-operations.c */,
+				C11020020000000000000005 /* input_refresh.c */,
+				C11020020000000000000006 /* keyboard_refresh.c */,
+				C11020020000000000000007 /* startup_files.c */,
+				C11020020000000000000008 /* drive.c */,
+				C11020020000000000000009 /* media.c */,
+				C1102002000000000000000A /* xxxmmc.c */,
+				C1102002000000000000000B /* no_widget.c */,
+				C1102002000000000000000C /* floatingbus.c */,
 				F55985DC038922C501A804BA /* fuse.h */,
 				B66051080606ABDC00247454 /* input.c */,
 				B66051090606ABDC00247454 /* input.h */,
@@ -2878,11 +2911,22 @@
 				D0E002023A79000000C0DE01 /* scalers32.c in Sources */,
 				D0E002003A79000000C0DE01 /* snes_ntsc.c in Sources */,
 				B62B1A280DD6655800D42AAF /* fuse.c in Sources */,
+				C11020010000000000000001 /* fuse-config.c in Sources */,
+				C11020010000000000000002 /* fuse-filesystem.c in Sources */,
+				C11020010000000000000003 /* fuse-host.c in Sources */,
+				C11020010000000000000004 /* fuse-operations.c in Sources */,
+				C11020010000000000000005 /* input_refresh.c in Sources */,
+				C11020010000000000000006 /* keyboard_refresh.c in Sources */,
+				C11020010000000000000007 /* startup_files.c in Sources */,
+				C11020010000000000000008 /* drive.c in Sources */,
+				C11020010000000000000009 /* media.c in Sources */,
+				C1102001000000000000000A /* xxxmmc.c in Sources */,
+				C1102001000000000000000B /* no_widget.c in Sources */,
+				C1102001000000000000000C /* floatingbus.c in Sources */,
 				B62B1A2A0DD667EC00D42AAF /* main.m in Sources */,
 				B684A19A0E93A88200A5B097 /* mempool.c in Sources */,
 				B684A19E0E93A8CD00A5B097 /* event.c in Sources */,
 				B684A1A00E93A8D700A5B097 /* variable.c in Sources */,
-				B684A1A20E93A8FC00A5B097 /* file.c in Sources */,
 				B69D8D501D6B388A0031BAFC /* trdos.c in Sources */,
 				B6374FA50F178298003CE6E2 /* timer.c in Sources */,
 				B6168CE91F0BC0AC008C99E6 /* buffer.c in Sources */,

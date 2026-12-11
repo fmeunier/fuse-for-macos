@@ -42,6 +42,8 @@ The finished app is written to:
 Other useful targets:
 
   make test                    # run the Quick Look unit test suite (FuseQuickLookTests)
+  make test-core               # run core tests in the built app with isolated preferences
+  make test-disk-save          # check native disk save/eject with AddressSanitizer
   make test-only               # run a single test; e.g. make test-only TEST=FuseQuickLookImageTests/test_scr_file_produces_bitmap_image
   make clean                   # remove Fuse build products
   make adhoc                   # ad-hoc sign and package as Fuse-adhoc.zip
@@ -60,6 +62,12 @@ Other useful targets:
   make sparkle-appcast-staging         # staging alias for sparkle-appcast
   make sparkle-appcast-staging-github  # staging alias for sparkle-appcast-github
   make list-teams                   # list available Developer ID signing identities
+
+After `make fuse`, `make test-core` runs the built-in emulator tests with a
+temporary home and working directory. It supplies the source-fixture path,
+disables saving preferences and allows the tests' own synthetic ROM fixtures
+without changing normal bundle-only ROM lookup. No optional firmware download
+is required; these mapping checks do not replace testing real peripheral ROMs.
 
 Signing and notarization
 
@@ -196,6 +204,10 @@ Regenerate derived files from their source inputs where needed. This patched
 the canonical macOS build from the superproject root:
 
   make fuse
+
+If you are still inside `fuse/`, use `make -C .. fuse` instead. Running
+`make fuse` there is not the Cocoa build and may invoke an implicit C rule
+without the required generated headers.
 
 Then finish the submodule integration (from `fuse/`):
 

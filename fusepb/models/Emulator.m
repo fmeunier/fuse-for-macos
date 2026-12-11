@@ -21,6 +21,8 @@
 
 */
 
+#include <config.h>
+
 #import "EmulationSessionController.h"
 #import "Emulator.h"
 
@@ -138,7 +140,7 @@ static Emulator *instance = nil;
       "The saved startup machine has missing ROM files. Starting Spectrum 48K instead." );
   }
 
-  if( fuse_init( ac, av ) ) {
+  if( cocoa_fuse_init( ac, av ) ) {
     fprintf( stderr, "%s: error initialising -- giving up!\n", fuse_progname );
     fuse_exiting = 1;
     /* Wait for acknowledgement before shutdown can terminate the app. */
@@ -166,7 +168,7 @@ static Emulator *instance = nil;
     /* Commands may have paused, stopped or reconfigured audio. Recheck after
        servicing them; sound teardown and production stay on this thread. */
     if( !fuse_exiting && !isPaused && sound_enabled ) {
-      spectrum_do_frame();
+      cocoa_fuse_run_frame();
       time = CFAbsoluteTimeGetCurrent();
     }
     [iteration_pool drain];
@@ -175,10 +177,10 @@ static Emulator *instance = nil;
   [self stopEmulationTimer];
   [serverConnection invalidate];
 
-  fuse_end();
+  cocoa_fuse_end();
 
   /* Only the main thread may terminate AppKit. Report completion after
-     fuse_end(), including for UI-initiated quits. */
+     core shutdown, including for UI-initiated quits. */
   dispatch_async( dispatch_get_main_queue(), ^{
     [[EmulationSessionController instance] emulatorDidFinish];
   });
@@ -252,7 +254,7 @@ static Emulator *instance = nil;
     int done = 0;
     CFTimeInterval startTime = CFAbsoluteTimeGetCurrent();
     while( !done && !fuse_exiting && !sound_enabled ) {
-      spectrum_do_frame();
+      cocoa_fuse_run_frame();
       CFTimeInterval endTime = CFAbsoluteTimeGetCurrent();
       if( (endTime - startTime) > (0.95 * timerInterval) ) 
         done = 1;
@@ -264,7 +266,7 @@ static Emulator *instance = nil;
     libspectrum_dword time_tstates = deltaTime *
                                      machine_current->timings.processor_speed *
                                      speed + 0.5;
-    spectrum_do_timer( time_tstates );
+    cocoa_fuse_run_tstates( time_tstates );
   }
 }
 
@@ -320,12 +322,12 @@ static Emulator *instance = nil;
 
 -(void) tapeClear
 {
-  tape_close();
+  ui_tape_close();
 }
 
 -(int) tapeClose
 {
-  return tape_close();
+  return ui_tape_close();
 }
 
 -(void) tapeWindowInitialise
@@ -360,12 +362,16 @@ static Emulator *instance = nil;
 
 -(void) reset
 {
-  machine_reset(0);
+  if( rzx_recording && rzx_stop_recording() ) return;
+  if( rzx_playback && rzx_stop_playback( 1 ) ) return;
+  machine_reset( 0 );
 }
 
 -(void) hard_reset
 {
-  machine_reset(1);
+  if( rzx_recording && rzx_stop_recording() ) return;
+  if( rzx_playback && rzx_stop_playback( 1 ) ) return;
+  machine_reset( 1 );
 }
 
 -(void) nmi
@@ -437,9 +443,9 @@ static Emulator *instance = nil;
     ui_media_drive_writeprotect( drive->controller_index, which, write );
 }
 
--(void) snapshotWrite:(const char *)filename
+-(int) snapshotWrite:(const char *)filename
 {
-  snapshot_write( filename );
+  return snapshot_write( filename );
 }
 
 /* Identify the screenshot file type for filename, defaulting to .scr format.
@@ -473,16 +479,16 @@ static Emulator *instance = nil;
   }
 }
 
--(void) screenshotScrWrite:(const char *)filename
+-(int) screenshotScrWrite:(const char *)filename
 {
   libspectrum_id_t type;
 
-  if( ![self screenshotTypeForFilename:filename type:&type] ) return;
+  if( ![self screenshotTypeForFilename:filename type:&type] ) return 1;
 
   if( type == LIBSPECTRUM_ID_SCREEN_SCR ) {
-    screenshot_scr_write( filename );
+    return screenshot_scr_write( filename );
   } else {
-    screenshot_mlt_write( filename );
+    return screenshot_mlt_write( filename );
   }
 }
 

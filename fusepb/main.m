@@ -25,6 +25,8 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include <config.h>
+
 #include <stdlib.h>
 
 #include "fuse.h"
@@ -58,7 +60,7 @@ int main(int argc, char *argv[])
 
   retval = NSApplicationMain( argc, (const char**)argv );
   
-  fuse_end();
+  cocoa_fuse_end();
   
   [pool release];
 

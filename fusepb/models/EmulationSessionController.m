@@ -283,17 +283,17 @@ overlay_item_state( ui_statusbar_state state )
   [proxy_emulator diskWriteProtect:which protect:write];
 }
 
--(void) snapshotWrite:(const char *)filename
+-(int) snapshotWrite:(const char *)filename
 {
-  [proxy_emulator snapshotWrite:filename];
+  return [proxy_emulator snapshotWrite:filename];
 }
 -(void) screenshotScrRead:(const char *)filename
 {
   [proxy_emulator screenshotScrRead:filename];
 }
--(void) screenshotScrWrite:(const char *)filename
+-(int) screenshotScrWrite:(const char *)filename
 {
-  [proxy_emulator screenshotScrWrite:filename];
+  return [proxy_emulator screenshotScrWrite:filename];
 }
 -(void) screenshotWrite:(const char *)filename
 {

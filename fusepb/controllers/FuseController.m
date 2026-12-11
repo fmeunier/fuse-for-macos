@@ -777,6 +777,7 @@ error:
   [[EmulationSessionController instance] rzxStartRecording:recording
                                 embedSnapshot:settings_current.embed_snapshot];
 
+  free( snap );
   free( recording );
 
   display_refresh_all();
@@ -884,9 +885,8 @@ error:
 
     if( !filename ) goto save_as_exit;
 
-    [[EmulationSessionController instance] snapshotWrite:filename];
-
-    [self addRecentSnapshot:filename];
+    if( ![[EmulationSessionController instance] snapshotWrite:filename] )
+      [self addRecentSnapshot:filename];
 
     free( filename );
 
@@ -973,9 +973,8 @@ save_as_exit:
 
   if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
 
-  [[EmulationSessionController instance] screenshotScrWrite:filename];
-
-  [self addRecentSnapshot:filename];
+  if( ![[EmulationSessionController instance] screenshotScrWrite:filename] )
+    [self addRecentSnapshot:filename];
 
   free( filename );
 
@@ -2217,6 +2216,7 @@ save_as_exit:
   [self openFile:filename];
 
   [[EmulationSessionController instance] unpause];
+  free( filename );
 }
 
 - (void)generateUniqueLabels:(NSString *)filename
@@ -2465,6 +2465,7 @@ save_as_exit:
 -(int) tapeWrite
 {
   char *filename = NULL;
+  int error;
 
   [[EmulationSessionController instance] pause];
 
@@ -2474,15 +2475,15 @@ save_as_exit:
 
   /* We will be calling this from the main thread while the emulator is
      paused */
-  tape_write( filename );
+  error = tape_write( filename );
 
-  [self addRecentSnapshotWithString:@(filename)];
+  if( !error ) [self addRecentSnapshotWithString:@(filename)];
 
   free( filename );
 
   [[EmulationSessionController instance] unpause];
 
-  return 0;
+  return error;
 }
 
 -(int) diskWrite:(int)which saveAs:(bool)saveas
@@ -2523,12 +2524,11 @@ save_as_exit:
   /* We will be calling this from the Emulator thread */
   err = ui_media_drive_save_with_filename( drive_info, filename );
   
-  /* If we had a filename already it will only have been here - use the filename
-     we have used to write the file */
-  filename = drive_info->fdd->disk.filename;
-  
-  [self addRecentSnapshotWithString:@(filename)];
-  
+  /* The disk owns its filename copy. Only release the chooser allocation,
+     and do not add failed saves to recent files. */
+  if( !err && drive_info->fdd->disk.filename )
+    [self addRecentSnapshotWithString:@(drive_info->fdd->disk.filename)];
+
   if( saveas == YES ) free( filename );
   
   [[EmulationSessionController instance] unpause];
@@ -2553,7 +2553,7 @@ save_as_exit:
   /* We will be calling this from the main thread with emulator paused */
   err = if1_mdr_write( which, filename );
 
-  [self addRecentSnapshotWithString:@(filename)];
+  if( !err && filename ) [self addRecentSnapshotWithString:@(filename)];
 
   if( saveas == YES ) free( filename );
 

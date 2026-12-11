@@ -51,7 +51,7 @@ menu_check_media_changed( void )
 {
   int confirm, i;
 
-  confirm = tape_close(); if( confirm ) return 1;
+  confirm = ui_tape_close(); if( confirm ) return 1;
 
   confirm = ui_media_drive_eject_all();
   if( confirm ) return 1;

@@ -5,11 +5,14 @@
 /* Defined if we support spectranet */
 #define BUILD_SPECTRANET 1
 
+/* Keep the built-in core tests and their filesystem hooks coherent. */
+#define ENABLE_INTERNAL_TESTS 1
+
 /* Define copyright of Fuse */
 #define FUSE_COPYRIGHT "(c) 1999-2026 Philip Kendall and others"
 
 /* Define version information for win32 executables */
-#define FUSE_RC_VERSION 1,10,1,0
+#define FUSE_RC_VERSION 1,10,2,0
 
 /* Define to 1 if you have the `dirname' function. */
 #define HAVE_DIRNAME 1
@@ -111,19 +114,22 @@
 #define PACKAGE_NAME "fuse"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "fuse 1.10.1"
+#define PACKAGE_STRING "fuse 1.10.2"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "fuse"
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "1.10.1"
+#define PACKAGE_VERSION "1.10.2"
 
 /* Location of the ROM images */
 /* #undef ROMSDIR */
 
 /* Defined if the sound code uses a fifo */
 #define SOUND_FIFO 1
+
+/* CoreAudio consumes subframe PCM, not frame-quantized synthesis. */
+#define SOUND_SUBFRAME_OUTPUT 1
 
 /* Defined if the sound backend supports exact PCM batch admission. */
 #define SOUND_PCM_ADMISSION 1
@@ -162,7 +168,7 @@
 /* #undef USE_WIDGET */
 
 /* Version number of package */
-#define VERSION "1.10.1"
+#define VERSION "1.10.2"
 
 /* Define to 1 if your processor stores words with the most significant byte
    first (like Motorola and SPARC, unlike Intel and VAX). */

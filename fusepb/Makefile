@@ -14,8 +14,8 @@ settings_cocoa.h: $(UPSTREAM_ROOT)/settings.dat settings-cocoa-header.pl
 settings.h: $(UPSTREAM_ROOT)/settings.dat settings-header.pl
 	cd $(UPSTREAM_ROOT) && perl -Iperl $(COCOA_ROOT)/settings-header.pl settings.dat > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@
 
-settings.m: $(UPSTREAM_ROOT)/settings.dat $(UPSTREAM_ROOT)/settings.pl
-	cd $(UPSTREAM_ROOT) && perl -Iperl settings.pl settings.dat > $(COCOA_ROOT)/settings.m
+settings.m: $(UPSTREAM_ROOT)/settings.dat $(UPSTREAM_ROOT)/settings.pl $(UI_ROOT)/options.dat
+	cd $(UPSTREAM_ROOT) && perl -Iperl settings.pl settings.dat ui/options.dat > $(COCOA_ROOT)/settings.m.tmp && mv $(COCOA_ROOT)/settings.m.tmp $(COCOA_ROOT)/settings.m
 
 options_cocoa.h: $(PERL_ROOT)/cpp-perl.pl config.h $(UI_ROOT)/cocoa/options-cocoa-header.pl $(UI_ROOT)/options.dat $(PERL_ROOT)/Fuse.pm $(PERL_ROOT)/Fuse/Dialog.pm
 	cd $(UPSTREAM_ROOT) && perl perl/cpp-perl.pl $(COCOA_ROOT)/config.h ui/options.dat | perl -Iperl ui/cocoa/options-cocoa-header.pl - public > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@

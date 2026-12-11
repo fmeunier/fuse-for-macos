@@ -105,8 +105,13 @@ extern settings_info settings_current;
 extern settings_info settings_default;
 
 int settings_init( int *first_arg, int argc, char **argv );
+void settings_init_defaults( void );
 void settings_defaults( settings_info *settings );
 void settings_copy( settings_info *dest, settings_info *src );
+void settings_replace( settings_info *dest, const settings_info *src );
+int settings_equal( const settings_info *a, const settings_info *b );
+int settings_check_runtime( const settings_info *candidate, int legacy,
+                            int *update_peripherals, int *rom_only );
 
 #define SETTINGS_ROM_COUNT 32
 extern const char *settings_rom_name[ SETTINGS_ROM_COUNT ];
@@ -120,7 +125,10 @@ int settings_free( settings_info *settings );
 int read_config_file( settings_info *settings );
 int settings_write_config( settings_info *settings );
 
-void settings_register_startup( void );
+void settings_end( int save );
+int settings_current_is_owned( void );
+void settings_dispose_current( void );
+void settings_register_startup( void (*end_fn)( void ) );
 
 #endif				/* #ifndef FUSE_SETTINGS_H */
 CODE

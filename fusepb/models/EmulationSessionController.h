@@ -77,9 +77,9 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) diskFlip:(int)drive side:(int)flip;
 -(void) diskWriteProtect:(int)which protect:(int)write;
 
--(void) snapshotWrite:(const char *)filename;
+-(int) snapshotWrite:(const char *)filename;
 -(void) screenshotScrRead:(const char *)filename;
--(void) screenshotScrWrite:(const char *)filename;
+-(int) screenshotScrWrite:(const char *)filename;
 -(void) screenshotWrite:(const char *)filename;
 -(void) profileStart;
 -(void) profileFinish:(const char *)filename;

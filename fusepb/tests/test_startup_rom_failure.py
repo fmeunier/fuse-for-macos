@@ -7,7 +7,7 @@ import pathlib
 
 root = pathlib.Path(__file__).resolve().parents[2]
 wrapper = (root / "fusepb/models/Emulator.m").read_text()
-start = wrapper.index("  if( fuse_init( ac, av ) ) {")
+start = wrapper.index("  if( cocoa_fuse_init( ac, av ) ) {")
 end = wrapper.index("\n  while( !fuse_exiting )", start)
 failure = wrapper[start:end]
 assert "fuse_exiting = 1;" in failure
@@ -16,5 +16,5 @@ assert "dispatch_get_main_queue()" in failure
 assert '[alert setMessageText:@"Fuse could not start"]' in failure
 assert '[alert addButtonWithTitle:@"Quit"]' in failure
 assert "[alert runModal];" in failure
-assert end < wrapper.index("  fuse_end();", end)
+assert end < wrapper.index("  cocoa_fuse_end();", end)
 print("cocoa-startup-failure-guard: passed (source checks)")

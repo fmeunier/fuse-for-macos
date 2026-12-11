@@ -26,6 +26,7 @@
 #include <config.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 #include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFBundle.h>
@@ -33,6 +34,7 @@
 
 #include "compat.h"
 #include "fuse.h"
+#include "settings.h"
 #include "ui/ui.h"
 
 const char*
@@ -85,8 +87,18 @@ compat_get_next_path( path_context *ctx )
     CFRelease( resource_url );
     return retval;
 
-    /* There is no second option */
-  case 1: return 0;
+  case 1:
+#ifdef ENABLE_INTERNAL_TESTS
+    /* Peripheral mapping tests create synthetic ROMs in their working
+       directory. Normal native launches retain bundle-only lookup. */
+    if( settings_current.unittests ) {
+      strcpy( ctx->path, "." );
+      return 1;
+    }
+#endif
+    return 0;
+
+  case 2: return 0;
   }
 
   ui_error( UI_ERROR_ERROR, "unknown path_context state %d", ctx->state );

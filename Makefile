@@ -115,7 +115,7 @@ endif
 
 FUSE_CODESIGN_TIMESTAMP =
 
-.PHONY: fuse archive adhoc test test-only analyze notarize notarize-submit notarize-status notarize-log notarize-wait notarize-staple notarize-reset embed-sparkle resign-sparkle dist sparkle-zip sparkle-key-setup sparkle-key-public sparkle-key-check sparkle-release-notes sparkle-stage-archive sparkle-github-release sparkle-github-release-staging sparkle-appcast sparkle-appcast-from-stage sparkle-appcast-github sparkle-appcast-staging sparkle-appcast-staging-from-stage sparkle-appcast-staging-github sparkle-stage-clean list-teams clean help
+.PHONY: fuse archive adhoc test test-core test-disk-save test-only analyze notarize notarize-submit notarize-status notarize-log notarize-wait notarize-staple notarize-reset embed-sparkle resign-sparkle dist sparkle-zip sparkle-key-setup sparkle-key-public sparkle-key-check sparkle-release-notes sparkle-stage-archive sparkle-github-release sparkle-github-release-staging sparkle-appcast sparkle-appcast-from-stage sparkle-appcast-github sparkle-appcast-staging sparkle-appcast-staging-from-stage sparkle-appcast-staging-github sparkle-stage-clean list-teams clean help
 
 ## Run the Quick Look unit test suite (FuseQuickLookTests scheme).
 ## Requires a macOS host with Xcode and the fuse submodule checked out.
@@ -128,6 +128,16 @@ test:
 		FUSE_DEPS_ROOT='$(FUSE_DEPS_ROOT)' \
 		FUSE_THIRD_PARTY_ROOT='$(FUSE_THIRD_PARTY_ROOT)' \
 		test
+
+## Run the built app's core tests with isolated preferences and temporary fixtures.
+## Build with make fuse first.
+test-core:
+	python3 fusepb/tests/test_core.py --app '$(FUSE_APP)'
+
+## Check native disk-save ownership and eject with synthetic DSKs and AddressSanitizer.
+## Build with make fuse first for the staged libraries.
+test-disk-save:
+	python3 fusepb/tests/test_disk_save.py
 
 ## Run a single Quick Look unit test by class and method name.
 ## Usage: make test-only TEST=ClassName/test_method_name

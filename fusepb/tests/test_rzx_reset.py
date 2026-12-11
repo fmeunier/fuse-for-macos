@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Test Cocoa reset ordering and real libspectrum replay diagnostics."""
+import pathlib
+import subprocess
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+def function(source, signature):
+  start = source.index(signature)
+  pos = source.index('{', start)
+  depth, end = 1, pos + 1
+  while depth:
+    depth += (source[end] == '{') - (source[end] == '}')
+    end += 1
+  return source[start:end]
+
+
+PREFIX = r'''
+#import <Foundation/Foundation.h>
+#include <assert.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <libspectrum.h>
+#define GCC_UNUSED __attribute__((unused))
+typedef enum { UI_ERROR_INFO, UI_ERROR_WARNING, UI_ERROR_ERROR } ui_error_level;
+static int console_count, dialog_count, stopped, reset_count, fail_stop, last_hard;
+static int rzx_playback, rzx_recording;
+static libspectrum_rzx *recording;
+static int ui_verror_internal(ui_error_level severity, const char *format, va_list ap, int console) {
+  char message[512]; vsnprintf(message, sizeof(message), format, ap);
+  if(console) console_count++; else dialog_count++;
+  return 0;
+}
+static int ui_verror(ui_error_level severity, const char *format, va_list ap) {
+  return ui_verror_internal(severity, format, ap, 0);
+}
+'''
+
+MIDDLE = r'''
+static int emit(libspectrum_error error, const char *format, ...) {
+  va_list ap; va_start(ap, format); ui_libspectrum_error(error, format, ap); va_end(ap); return 0;
+}
+static int rzx_stop_recording(void) { if(fail_stop) return 1; rzx_recording = 0; stopped++; return 0; }
+static int rzx_stop_playback(int interrupt) {
+  assert(interrupt == 1);
+  if(fail_stop) return 1;
+  assert(recording && rzx_playback);
+  libspectrum_rzx_free(recording); recording = NULL; rzx_playback = 0; stopped++; return 0;
+}
+static int machine_reset(int hard) {
+  assert(!rzx_playback && !rzx_recording);
+  reset_count++; last_hard = hard; return 0;
+}
+@interface TestEmulator : NSObject
+- (void)reset;
+- (void)hard_reset;
+@end
+@implementation TestEmulator
+'''
+
+SUFFIX = r'''
+@end
+static void start_replay(void) {
+  libspectrum_snap *snap = NULL;
+  libspectrum_byte input = 0x42;
+  recording = libspectrum_rzx_alloc(); assert(recording);
+  libspectrum_rzx_start_input(recording, 0);
+  assert(!libspectrum_rzx_store_frame(recording, 12, 1, &input));
+  assert(!libspectrum_rzx_stop_input(recording));
+  assert(!libspectrum_rzx_start_playback(recording, 0, &snap));
+  assert(libspectrum_rzx_playback_inputs_remaining(recording) == 1);
+  rzx_playback = 1;
+}
+int main(void) {
+  @autoreleasepool {
+    assert(!libspectrum_init());
+    libspectrum_error_function_t old = libspectrum_error_function;
+    libspectrum_error_function = ui_libspectrum_error;
+    TestEmulator *emulator = [TestEmulator new];
+    start_replay(); [emulator reset];
+    assert(stopped == 1 && reset_count == 1 && !last_hard);
+    assert(!console_count && !dialog_count);
+    start_replay(); [emulator hard_reset];
+    assert(stopped == 2 && reset_count == 2 && last_hard);
+    assert(!console_count && !dialog_count);
+    start_replay(); fail_stop = 1; [emulator reset];
+    assert(rzx_playback && reset_count == 2); fail_stop = 0;
+    /* Real library mismatch must still be an error; only the raw detail is
+       console-only. This is not the deliberate-reset path above. */
+    int finished; libspectrum_snap *snap;
+    assert(libspectrum_rzx_playback_frame(recording, &finished, &snap) == LIBSPECTRUM_ERROR_CORRUPT);
+    assert(console_count == 1 && !dialog_count);
+    emit(LIBSPECTRUM_ERROR_CORRUPT, "unrelated error %d", 4);
+    assert(dialog_count == 1);
+    [emulator reset]; assert(!rzx_playback && reset_count == 3);
+    rzx_recording = 1; [emulator hard_reset];
+    assert(!rzx_recording && reset_count == 4 && last_hard);
+    fail_stop = 1; rzx_recording = 1; [emulator reset];
+    assert(rzx_recording && reset_count == 4);
+    rzx_recording = 0;
+    [emulator release]; libspectrum_error_function = old; libspectrum_end();
+  }
+  puts("rzx-reset: passed (actual libspectrum mismatch, Cocoa reset ordering)");
+  return 0;
+}
+'''
+
+
+def main():
+  emulator = (ROOT / 'fusepb/models/Emulator.m').read_text()
+  ui = (ROOT / 'fuse/ui.c').read_text()
+  source = (PREFIX + function(ui, 'libspectrum_error\nui_libspectrum_error(') + MIDDLE +
+            function(emulator, '-(void) reset\n') + '\n' +
+            function(emulator, '-(void) hard_reset\n') + SUFFIX)
+  deps = ROOT / 'fusepb/build/Fuse.build/DerivedSources/deps'
+  spectrum = deps / 'libspectrum-prefix'
+  with tempfile.TemporaryDirectory(prefix='fuse-rzx-reset-') as directory:
+    path = pathlib.Path(directory) / 'test.m'; binary = pathlib.Path(directory) / 'test'
+    path.write_text(source)
+    subprocess.run(['xcrun', 'clang', '-g', '-fsanitize=address',
+                    '-I' + str(spectrum / 'include'), str(path),
+                    str(spectrum / 'lib/libspectrum.a'),
+                    str(deps / 'libgcrypt-prefix/lib/libgcrypt.a'),
+                    str(deps / 'libgpg-error-prefix/lib/libgpg-error.a'),
+                    '-liconv', '-lbz2', '-lz', '-framework', 'Foundation',
+                    '-o', str(binary)], check=True)
+    subprocess.run([str(binary)], check=True, timeout=20)
+
+
+if __name__ == '__main__':
+  main()
