@@ -440,6 +440,7 @@ cocoa_video_machine_is_timex_disabled( void )
 
 - (void)showWindow:(id)sender
 {
+  machineSelectionFailed = NO;
   [[EmulationSessionController instance] pause];
 
   @try {
@@ -473,7 +474,9 @@ cocoa_video_machine_is_timex_disabled( void )
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                   name:NSWindowWillCloseNotification
                                 object:nil];
-    [[EmulationSessionController instance] unpause];
+    /* Leave the modal loop before shutdown can present its final alert. */
+    if( machineSelectionFailed ) [[EmulationSessionController instance] stop];
+    else [[EmulationSessionController instance] unpause];
   }
 }
 
@@ -512,7 +515,8 @@ cocoa_video_machine_is_timex_disabled( void )
   /* Values in shared defaults have been updated, pass them onto Fuse */
   read_config_file( &settings_current );
 
-  [[EmulationSessionController instance] applyMachinePreference];
+  machineSelectionFailed = ![[EmulationSessionController instance] applyMachinePreference];
+  if( machineSelectionFailed ) return;
 
   // B&W TV status may have changed
   display_refresh_all();

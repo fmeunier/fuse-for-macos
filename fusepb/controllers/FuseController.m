@@ -2279,6 +2279,9 @@ save_as_exit:
   NSMenuItem *menuItem;
   NSFileManager *manager = [NSFileManager defaultManager];
 
+  /* A queued Settings refresh may arrive after terminal machine failure. */
+  if( [[EmulationSessionController instance] isStopping] ) return;
+
   /* We only work with absolute paths */
   if([file characterAtIndex:0] != '/') return;
 

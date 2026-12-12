@@ -32,10 +32,13 @@
 
 @class EmulationSessionController;
 
+BOOL cocoa_capture_machine_error( const char *message );
+
 @interface Emulator : NSObject
 {
   int isPaused;
   BOOL hostPauseOwned;
+  NSString *machineFailure;
   NSTimer* timer;
   CFAbsoluteTime time;
   float timerInterval;
@@ -81,7 +84,8 @@
                           top:(unsigned short)top;
 -(void) pause;
 -(void) unpause;
--(void) applyMachinePreference;
+/* NO means the engine can only shut down. */
+-(BOOL) applyMachinePreference;
 -(void) reset;
 -(void) hard_reset;
 -(void) nmi;

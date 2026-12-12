@@ -47,6 +47,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) checkMediaChangedForClose;
 -(void) completeCloseCheck:(BOOL)may_close;
 -(BOOL) isEmulatorRunning;
+-(BOOL) isStopping;
 -(void) deferTermination;
 -(void) emulatorDidFinish;
 -(void) setServer:(Emulator *)server;
@@ -68,7 +69,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
                           top:(unsigned short)top;
 -(void) pause;
 -(void) unpause;
--(void) applyMachinePreference;
+-(BOOL) applyMachinePreference;
 -(void) reset;
 -(void) hard_reset;
 -(void) nmi;

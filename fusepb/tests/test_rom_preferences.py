@@ -182,7 +182,7 @@ static int utils_find_file_path(const char *filename, char *path, int type) {
   return 0;
 }
 ''' + lookup + r'''
-static int pause_count, fail_stage, current_stage;
+static int pause_count, fail_stage, current_stage, terminal_failure, stops;
 static void step(void) {
   if (++current_stage == fail_stage)
     [NSException raise:@"TestException" format:@"Injected Preferences failure"];
@@ -191,6 +191,7 @@ static void step(void) {
 + (instancetype)instance;
 - (void)pause;
 - (void)unpause;
+- (void)stop;
 @end
 @implementation EmulationSessionController
 + (instancetype)instance {
@@ -200,6 +201,7 @@ static void step(void) {
 }
 - (void)pause { pause_count++; }
 - (void)unpause { pause_count--; }
+- (void)stop { assert(terminal_failure && pause_count == 1); stops++; }
 @end
 static int settings_current;
 static void settings_write_config(int *settings) { step(); }
@@ -218,7 +220,10 @@ static NSString * const NSWindowWillCloseNotification = @"TestWindowWillClose";
 - (void)runModalForWindow:(id)window;
 @end
 @implementation TestApplication
-- (void)runModalForWindow:(id)window { assert(pause_count == 1); step(); }
+- (void)runModalForWindow:(id)window {
+  assert(pause_count == 1); step();
+  if(terminal_failure) [window setValue:@YES forKey:@"machineSelectionFailed"];
+}
 @end
 static TestApplication *NSApp;
 @interface TestWindowController : NSObject
@@ -229,6 +234,7 @@ static TestApplication *NSApp;
 @end
 @interface PreferencesController : TestWindowController {
   NSMutableArray *machineRoms;
+  BOOL machineSelectionFailed;
   TestRoot *preferencesRootContainerView;
 }
 - (void)configurePreferencesRootContainerView;
@@ -281,6 +287,9 @@ int main(void) {
       // No stale close observer may remain after failure or normal return.
       [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:preferences];
     }
+    terminal_failure = 1; fail_stage = 0;
+    [preferences showWindow:nil];
+    assert(stops == 1 && pause_count == 1); /* Shutdown, never unpause. */
     [preferences release];
     [NSApp release];
   }

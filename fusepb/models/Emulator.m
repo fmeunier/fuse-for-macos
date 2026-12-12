@@ -62,6 +62,7 @@
 #include "phantom_typist.h"
 #include "ui/cocoa/cocoascreenshot.h"
 #include "ui/ui.h"
+#include "ui/ui_internals.h"
 #include "ui/uijoystick.h"
 #include "ui/uimedia.h"
 #include "utils.h"
@@ -251,9 +252,21 @@ static worker_debugger workerDebugger;
 
   /* Only the main thread may terminate AppKit. Report completion after
      core shutdown, including for UI-initiated quits. */
+  NSString *failure = machineFailure;
   dispatch_async( dispatch_get_main_queue(), ^{
+    if( failure ) {
+      NSAlert *alert = [[NSAlert alloc] init];
+      [alert setAlertStyle:NSAlertStyleCritical];
+      [alert setMessageText:@"Fuse couldn’t switch machines"];
+      [alert setInformativeText:failure];
+      [alert addButtonWithTitle:@"Quit"];
+      [alert runModal];
+      [alert release];
+    }
     [[EmulationSessionController instance] emulatorDidFinish];
   });
+  [machineFailure release];
+  machineFailure = nil;
 
   instance = nil;
   [pool release];
@@ -263,7 +276,7 @@ static worker_debugger workerDebugger;
 
 -(void) stop
 {
-  [self pause];
+  if( !machineFailure ) [self pause];
   fuse_exiting = 1;
 }
 
@@ -472,14 +485,48 @@ stop_rzx_before_reset( void )
   return 0;
 }
 
--(void) applyMachinePreference
+/* Collect only this synchronous selection's errors. Other threads and
+   ordinary diagnostics keep their existing presentation. */
+static _Thread_local NSMutableArray *selectionErrors;
+
+BOOL
+cocoa_capture_machine_error( const char *message )
 {
-  if( !strcmp( machine_current->id, settings_current.start_machine ) ) return;
-  if( stop_rzx_before_reset() ||
-      fuse_host_select_machine( settings_current.start_machine ) != FUSE_HOST_OPERATION_OK ) {
+  if( !selectionErrors ) return NO;
+  NSString *text = [NSString stringWithUTF8String:message];
+  if( text.length ) [selectionErrors addObject:text];
+  return YES;
+}
+
+-(BOOL) applyMachinePreference
+{
+  fuse_host_operation_result result;
+  if( !strcmp( machine_current->id, settings_current.start_machine ) ) return YES;
+  if( stop_rzx_before_reset() ) {
     settings_set_string( &settings_current.start_machine, machine_current->id );
     ui_error( UI_ERROR_ERROR, "Could not apply the selected machine" );
+    return YES;
   }
+
+  NSMutableArray *errors = [NSMutableArray array];
+  selectionErrors = errors;
+  result = fuse_host_select_machine( settings_current.start_machine );
+  selectionErrors = nil;
+  if( result == FUSE_HOST_OPERATION_FAILED ) {
+    /* Selection may already have replaced the machine and its event queue.
+       Do not inspect, restore or resume the failed engine. */
+    NSString *reason = errors.count ? [errors componentsJoinedByString:@"\n"] :
+      @"The selected machine could not be initialized.";
+    machineFailure = [[reason stringByAppendingString:@"\n\nFuse can’t continue and will quit."] copy];
+    return NO;
+  }
+  if( result != FUSE_HOST_OPERATION_OK ) {
+    settings_set_string( &settings_current.start_machine, machine_current->id );
+    if( !errors.count ) ui_error( UI_ERROR_ERROR, "Could not apply the selected machine" );
+  }
+  for( NSString *message in errors )
+    ui_error_specific( UI_ERROR_ERROR, [message UTF8String] );
+  return YES;
 }
 
 -(void) reset

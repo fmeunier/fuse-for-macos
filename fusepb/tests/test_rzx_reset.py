@@ -58,15 +58,25 @@ static int machine_reset(int hard) {
 static struct { const char *id; } machine = { "48" }, *machine_current = &machine;
 static struct { const char *start_machine; } settings_current = { "48" };
 static int switches, errors;
-#define FUSE_HOST_OPERATION_OK 0
+typedef enum { FUSE_HOST_OPERATION_OK, FUSE_HOST_OPERATION_INVALID_ARGUMENT,
+               FUSE_HOST_OPERATION_FAILED } fuse_host_operation_result;
+static fuse_host_operation_result outcome;
+static _Thread_local NSMutableArray *selectionErrors;
+BOOL cocoa_capture_machine_error(const char *message);
 static int fuse_host_select_machine(const char *name) {
   assert(!rzx_playback && !rzx_recording);
+  if(outcome == FUSE_HOST_OPERATION_FAILED) {
+    assert(cocoa_capture_machine_error("missing test ROM"));
+    machine_current = NULL; /* No machine access is safe after FAILED. */
+  }
+  if(outcome != FUSE_HOST_OPERATION_OK) return outcome;
   machine.id = name; switches++; return FUSE_HOST_OPERATION_OK;
 }
 static void settings_set_string(const char **dst, const char *src) { *dst = src; }
 static void ui_error(ui_error_level severity, const char *message) { errors++; }
-@interface TestEmulator : NSObject
-- (void)applyMachinePreference;
+static void ui_error_specific(ui_error_level severity, const char *message) { errors++; }
+@interface TestEmulator : NSObject { @public NSString *machineFailure; }
+- (BOOL)applyMachinePreference;
 - (void)reset;
 - (void)hard_reset;
 @end
@@ -121,6 +131,17 @@ int main(void) {
     [emulator applyMachinePreference];
     assert(rzx_recording && switches == 1 && errors == 1);
     assert(!strcmp(settings_current.start_machine, "128"));
+    fail_stop = 0; rzx_recording = 0;
+    settings_current.start_machine = "unknown";
+    outcome = FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+    assert([emulator applyMachinePreference]);
+    assert(!strcmp(settings_current.start_machine, "128") && errors == 2);
+    settings_current.start_machine = "48";
+    outcome = FUSE_HOST_OPERATION_FAILED;
+    assert(![emulator applyMachinePreference]);
+    assert([emulator->machineFailure containsString:@"missing test ROM"]);
+    assert(!cocoa_capture_machine_error("unrelated") && errors == 2);
+    [emulator->machineFailure release];
     [emulator release]; libspectrum_error_function = old; libspectrum_end();
   }
   puts("rzx-reset: passed (actual libspectrum mismatch, Cocoa reset ordering)");
@@ -134,7 +155,8 @@ def main():
   ui = (ROOT / 'fuse/ui.c').read_text()
   source = (PREFIX + function(ui, 'libspectrum_error\nui_libspectrum_error(') + MIDDLE +
             function(emulator, 'static int\nstop_rzx_before_reset(') + '\n' +
-            function(emulator, '-(void) applyMachinePreference\n') + '\n' +
+            function(emulator, 'BOOL\ncocoa_capture_machine_error(') + '\n' +
+            function(emulator, '-(BOOL) applyMachinePreference\n') + '\n' +
             function(emulator, '-(void) reset\n') + '\n' +
             function(emulator, '-(void) hard_reset\n') + SUFFIX)
   deps = ROOT / 'fusepb/build/Fuse.build/DerivedSources/deps'

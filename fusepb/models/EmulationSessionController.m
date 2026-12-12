@@ -146,6 +146,11 @@ overlay_item_state( ui_statusbar_state state )
   return real_emulator && !emulator_finished;
 }
 
+-(BOOL) isStopping
+{
+  return stop_requested || emulator_finished;
+}
+
 -(void) deferTermination
 {
   termination_pending = YES;
@@ -257,11 +262,12 @@ overlay_item_state( ui_statusbar_state state )
 }
 -(void) unpause
 {
-  [proxy_emulator unpause];
+  if( !stop_requested ) [proxy_emulator unpause];
 }
--(void) applyMachinePreference
+
+-(BOOL) applyMachinePreference
 {
-  [proxy_emulator applyMachinePreference];
+  return !stop_requested && [proxy_emulator applyMachinePreference];
 }
 
 -(void) reset

@@ -37,6 +37,7 @@
   JoystickConfigurationController *joystickConfigurationController;
 
   NSMutableArray *machineRoms;
+  BOOL machineSelectionFailed;
 }
 + (void)initialize;
 
