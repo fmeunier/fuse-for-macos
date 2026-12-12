@@ -2312,6 +2312,7 @@
 				"$(FUSE_UPSTREAM_ROOT)/settings.dat",
 				"$(FUSE_UPSTREAM_ROOT)/settings.pl",
 				"$(SRCROOT)/settings-cocoa-header.pl",
+				"$(SRCROOT)/settings-cocoa.pl",
 				"$(SRCROOT)/settings-header.pl",
 				"$(FUSE_PERL_ROOT)/cpp-perl.pl",
 				"$(FUSE_PERL_ROOT)/Fuse.pm",

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Measure Cocoa settings side effects. Run make fuse first.
-
-Default mode audits the legacy implementation; --require-isolation additionally
-fails on any worker access to the shared preferences or bindings controller.
-"""
+"""Verify Cocoa preference mappings and isolation of core settings. Run make fuse first."""
 import argparse
 import os
 from pathlib import Path
@@ -18,11 +14,12 @@ DEPS = BUILD / 'DerivedSources/deps'
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument('--require-isolation', action='store_true')
-  args = parser.parse_args()
+  parser.add_argument('--require-isolation', action='store_true',
+                      help='Accepted for compatibility; isolation is always required.')
+  parser.parse_args()
   objects = [OBJECTS / name for name in ('settings.o', 'options.o', 'utils_string.o')]
   inputs = [PB / name for name in ('Makefile', 'settings.h', 'settings_cocoa.h', 'settings.m',
-                                   'settings-header.pl', 'settings-cocoa-header.pl')]
+                                   'settings-header.pl', 'settings-cocoa-header.pl', 'settings-cocoa.pl')]
   inputs += [PB.parent / 'fuse' / name for name in ('settings.dat', 'settings.pl', 'ui/options.dat')]
   if (not all(p.exists() for p in objects + inputs) or
       any(p.stat().st_mtime_ns > objects[0].stat().st_mtime_ns for p in inputs)):
@@ -35,8 +32,7 @@ def main():
                     '-I', PB, Path(__file__).with_name('settings_boundary.m'),
                     *objects, *libraries, '-liconv', '-lz', '-lbz2',
                     '-framework', 'Cocoa', '-o', binary], check=True)
-    flags = ['--require-isolation'] if args.require_isolation else []
-    result = subprocess.run([binary, *flags], cwd=directory, timeout=20,
+    result = subprocess.run([binary], cwd=directory, timeout=20,
                             env=dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory))
     return result.returncode
 

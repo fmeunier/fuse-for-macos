@@ -132,7 +132,6 @@
 - (IBAction)rzx_continue:(id)sender;
 - (IBAction)rzx_finalise:(id)sender;
 - (IBAction)save_as:(id)sender;
-- (IBAction)save_options:(id)sender;
 - (IBAction)save_screen:(id)sender;
 - (IBAction)tape_clear:(id)sender;
 - (IBAction)tape_open:(id)sender;

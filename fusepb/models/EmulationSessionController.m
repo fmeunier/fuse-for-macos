@@ -13,6 +13,8 @@
 #import "EmulationSessionController.h"
 #import "FuseController.h"
 
+#include "settings_cocoa.h"
+
 @implementation EmulationSessionController
 
 static EmulationSessionController *instance = nil;
@@ -342,12 +344,10 @@ overlay_item_state( ui_statusbar_state state )
 {
   [proxy_emulator profileFinish:filename];
 }
--(void) settingsSave
-{
-  [proxy_emulator settingsSave];
-}
 -(void) settingsResetDefaults
 {
+  [NSUserDefaults resetStandardUserDefaults];
+  cocoa_register_defaults();
   [proxy_emulator settingsResetDefaults];
 }
 -(void) fullscreen

@@ -76,6 +76,9 @@ struct settings_cocoa {
   unsigned char reserved;
 };
 
+/* Main thread only, before loading the application bindings. */
+void cocoa_register_defaults( void );
+
 NSMutableArray*
 settings_set_rom_array( settings_info *settings );
 void

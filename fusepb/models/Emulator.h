@@ -113,7 +113,6 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) profileStart;
 -(void) profileFinish:(const char *)filename;
 
--(void) settingsSave;
 -(void) settingsResetDefaults;
 
 -(void) joystickToggleKeyboard;

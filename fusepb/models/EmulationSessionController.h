@@ -90,7 +90,6 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) screenshotWrite:(const char *)filename;
 -(void) profileStart;
 -(void) profileFinish:(const char *)filename;
--(void) settingsSave;
 -(void) settingsResetDefaults;
 -(void) fullscreen;
 -(void) joystickToggleKeyboard;

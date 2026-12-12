@@ -996,11 +996,6 @@ save_as_exit:
   [[EmulationSessionController instance] unpause];
 }
 
-- (IBAction)save_options:(id)sender
-{
-  [[EmulationSessionController instance] settingsSave];
-}
-
 - (IBAction)fullscreen:(id)sender
 {
   [[EmulationSessionController instance] fullscreen];

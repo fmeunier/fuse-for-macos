@@ -32,6 +32,7 @@
 #include "fuse.h"
 #include "main.h"
 #include "settings.h"
+#include "settings_cocoa.h"
 
 int ac;
 char **av;
@@ -43,6 +44,7 @@ int main(int argc, char *argv[])
   NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     
   settings_defaults( &settings_current );
+  cocoa_register_defaults();
 
   /* This is passed if we are launched by double-clicking */
   if ( argc >= 2 && strncmp( argv[1], "-psn", 4 ) == 0 ) {

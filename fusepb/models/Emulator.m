@@ -738,14 +738,8 @@ cocoa_capture_machine_error( const char *message )
   profile_finish( filename );
 }
 
--(void) settingsSave
-{
-  settings_write_config( &settings_current );
-}
-
 -(void) settingsResetDefaults
 {
-  [NSUserDefaults resetStandardUserDefaults];
   settings_defaults( &settings_current );
 }
 

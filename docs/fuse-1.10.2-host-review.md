@@ -73,6 +73,21 @@ typist option. Test independent copies, repeated free/replace lifetimes and
 unchanged defaults in an isolated Cocoa harness. Edit generator inputs, not
 `fusepb/settings.m`. Keep `main.m` registration separate from worker ownership.
 
+**Downstream checkpoints 1–2 (after this review):** Open Recent owns and
+persists its paths independently of settings autosave. `fusepb/settings-cocoa.pl`
+temporarily adapts the legacy generator: it excludes the recent-list input,
+splits out `cocoa_register_defaults()` and removes the redundant default copy.
+Registration runs on the main thread at launch and after resetting the shared
+defaults instance. Normal Cocoa sessions save automatically. The old
+`autosavesettings` key is neither registered, read nor written; the explicit
+`--no-autosave-settings` test override still works. Explicit legacy preference
+reads and writes remain separate
+from the core ownership operations; startup and shutdown still use them until
+cutover. Replace this adapter and the reserved `settings_cocoa` allocation
+when adopting the upstream generator. After `make fuse`, run
+`python3 fusepb/tests/test_settings_boundary.py` and
+`python3 fusepb/tests/test_recent_snapshots.py`.
+
 ### 2. Resolve the diagnostic gap (`.6.2`)
 
 `fuse_host_prepare(config, resources)` accepts a diagnostic callback via
