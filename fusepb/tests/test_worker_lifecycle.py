@@ -25,7 +25,7 @@ def main():
 
   with tempfile.TemporaryDirectory(prefix='fuse-worker-lifecycle-') as directory:
     root = pathlib.Path(directory)
-    for name in ('normal', 'debugger-exit'):
+    for name in ('normal', 'missing-joysticks', 'debugger-exit'):
       folder = root / name
       folder.mkdir()
       home = folder / 'home'
@@ -34,6 +34,9 @@ def main():
       env.update(HOME=str(home), CFFIXED_USER_HOME=str(home))
       command = [str(executable), '--no-sound', '--no-confirm-actions',
                  '--no-autosave-settings', '--machine=48']
+      if name == 'missing-joysticks':
+        # Exercise both saved device slots even on hosts with a gamepad.
+        command.extend(['--joy1num=999', '--joy2num=998'])
       if name == 'debugger-exit':
         # A final newline starts another command in the debugger grammar.
         command.append('--debugger-command=break 0\ncommands 1\nexit 0\ncontinue\nend')
@@ -41,7 +44,7 @@ def main():
         process = subprocess.Popen(command, cwd=folder, env=env,
                                    stdout=stdout, stderr=stderr)
         try:
-          if name == 'normal':
+          if name != 'debugger-exit':
             time.sleep(2)
             if process.poll() is not None:
               raise RuntimeError('normal launch exited early')
@@ -49,6 +52,8 @@ def main():
                       + str(process.pid) + ') else { exit(2) }; exit(app.terminate() ? 0 : 3)')
             subprocess.run(['xcrun', 'swift', '-e', script], check=True, timeout=15)
           status = process.wait(timeout=20)
+          if 'joysticks available' in (folder / 'stderr').read_text(errors='replace'):
+            raise RuntimeError('unexpected joystick availability alert')
           if status:
             raise RuntimeError('{} exited {}'.format(name, status))
         except Exception:
