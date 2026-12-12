@@ -165,6 +165,9 @@ frame algorithm just to avoid a larger necessary compatibility change.
 
 **Tracking:** `fuse-for-macos-arm64-i3fl.5`.
 
+See the [Fuse 1.10.2 closeout and Phase 4 gap analysis](fuse-1.10.2-host-review.md)
+for checkpoint evidence, remaining gates and the preparation handoff.
+
 1. Define the bridge's mappings for preparation, run results, shutdown and errors.
    Preserve command-line/startup semantics until their host replacements exist.
 2. Adopt `fuse_run_frame()` / `fuse_run_tstates()` and the corresponding lifecycle
