@@ -70,35 +70,11 @@ print << 'CODE';
 
 #include "settings.h"
 
+/* The legacy generator still allocates this record unconditionally.
+   Remove it with that generator; it owns no native preference objects. */
 struct settings_cocoa {
-
-CODE
-
-foreach my $name ( sort keys %options ) {
-
-    my $type = $options{$name}->{type};
-
-    if( $type eq 'boolean' or $type eq 'numeric' ) {
-	# Do nothing
-    } elsif( $type eq 'string' ) {
-	# Do nothing
-    } elsif( $type eq 'nsarray' ) {
-	print "  NSMutableArray *$name;\n";
-    } elsif( $type eq 'nsdictionary' ) {
-	print "  NSMutableDictionary *$name;\n";
-    } elsif( $type eq 'null' ) {
-	# Do nothing
-    } else {
-	die "Unknown setting type `$type'";
-    }
-
-}
-
-print << 'CODE';
-
+  unsigned char reserved;
 };
-
-#define NUM_RECENT_ITEMS 10
 
 NSMutableArray*
 settings_set_rom_array( settings_info *settings );

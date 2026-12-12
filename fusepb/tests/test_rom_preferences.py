@@ -299,9 +299,9 @@ int main(void) {
 
 
 def main():
-  generated = subprocess.check_output([
-    "perl", "-Iperl", "settings.pl", "settings.dat",
-  ], cwd=ROOT / "fuse", text=True)
+  # Use the same filtered settings input as the app.
+  subprocess.run(["make", "-C", "fusepb", "settings.m"], cwd=ROOT, check=True)
+  generated = (ROOT / "fusepb/settings.m").read_text()
   controller = (ROOT / "fusepb/controllers/PreferencesController.m").read_text()
   with tempfile.TemporaryDirectory(prefix="fuse-rom-tests-") as directory:
     directory = pathlib.Path(directory)

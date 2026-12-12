@@ -52,7 +52,6 @@
 #include "rzx.h"
 #include "psg.h"
 #include "settings.h"
-#include "settings_cocoa.h"
 #include "snapshot.h"
 #include "tape.h"
 #include "timer.h"
@@ -232,7 +231,8 @@ is_beta_active( void ) {
 
 static FuseController *singleton = nil;
 
-static NSMutableArray *recentSnapFileNames = nil;
+static NSString * const recent_snapshots_key = @"recentsnapshots";
+static const NSUInteger recent_snapshots_limit = 10;
 static const NSTimeInterval sparkle_updater_start_delay = 0.5;
 
 + (FuseController *)singleton
@@ -348,8 +348,6 @@ static const NSTimeInterval sparkle_updater_start_delay = 0.5;
     [didaktikFileTypes addObjectsFromArray:compressedFileTypes];
     [allFileTypes addObjectsFromArray:compressedFileTypes];
 
-    recentSnapFileNames = [NSMutableArray arrayWithCapacity:NUM_RECENT_ITEMS];
-    [recentSnapFileNames retain];
   }
 
   return singleton;
@@ -2196,10 +2194,20 @@ save_as_exit:
   if( rzx_playback ) ui_menu_activate( UI_MENU_ITEM_RECORDING, 1 );
 }
 
+- (void)awakeFromNib
+{
+  [super awakeFromNib];
+  /* Restore once, after the menu outlet is connected. A Settings refresh
+     must never replay an older list over files opened during this session. */
+  NSArray *paths = [[NSUserDefaults standardUserDefaults] stringArrayForKey:recent_snapshots_key];
+  for( NSString *path in [paths reverseObjectEnumerator] )
+    [self insertRecentSnapshot:path persist:NO];
+}
+
 - (void)openRecent:(id)fileMenu
 {
-  NSString *file = [settings_current.cocoa->recent_snapshots
-                      objectAtIndex:[recentSnaps indexOfItem:fileMenu]];
+  NSString *file = [fileMenu representedObject];
+  if( !file ) return;
   char *filename = strdup([file UTF8String]);
 
   if( filename == NULL ) return;
@@ -2214,115 +2222,42 @@ save_as_exit:
   free( filename );
 }
 
-- (void)generateUniqueLabels:(NSString *)filename
-{
-  NSEnumerator *enumerator = [recentSnapFileNames objectEnumerator];
-  id object;
-  /* Will contain the set of matches with the key being the index */
-  NSMutableArray *matches = [NSMutableArray arrayWithCapacity:2];
-
-  while( (object = [enumerator nextObject]) ) {
-    if( [object isEqualToString:filename] ) {
-        NSNumber *index = @([recentSnapFileNames indexOfObjectIdenticalTo:object]);
-        NSString *file = [NSString stringWithString:filename];
-        NSArray *match = @[index, file];
-        [matches addObject:match];
-    }
-  }
-
-  NSMutableString *commonPrefix = [NSMutableString
-    stringWithString:[settings_current.cocoa->recent_snapshots
-            objectAtIndex:[[[matches lastObject] objectAtIndex:1] intValue]]];
-
-  /* Iterate through matches to find shortest common string as found by
-     commonPrefixWithString */
-  enumerator = [matches objectEnumerator];
-  while( (object = [enumerator nextObject]) ) {
-    /* Compare all strings with commonPrefixWithString and find
-       the shortest prefix */
-    id object2;
-    NSString *file = [settings_current.cocoa->recent_snapshots
-                          objectAtIndex:[[object objectAtIndex:1] intValue]];
-    NSEnumerator *enumerator2 = [matches objectEnumerator];
-    while( (object2 = [enumerator2 nextObject]) ) {
-      if([object isEqual:object2]) continue;
-
-      NSString *file2 = [settings_current.cocoa->recent_snapshots
-                        objectAtIndex:[[object2 objectAtIndex:0] intValue]];
-      NSString *prefix = [file commonPrefixWithString:file2 options:NSLiteralSearch];
-
-      if( [prefix length] < [commonPrefix length] ) {
-        [commonPrefix setString:prefix];
-      }
-    }
-  }
-
-  NSRange range = NSMakeRange(0, [commonPrefix length]);
-  /* Iterate through matches, setting the title in recentSnaps with
-     the full path with commonPrefix removed, and with snap name - .../
-     prepended */
-  for( object in matches ) {
-    unsigned index = [[object objectAtIndex:0] intValue];
-    NSString *file = [settings_current.cocoa->recent_snapshots
-                        objectAtIndex:[[object objectAtIndex:0] intValue]];
-    NSMutableString *label = [NSMutableString stringWithString:file];
-
-    [label replaceCharactersInRange:range withString:@" - .../"];
-    [label insertString:filename atIndex:0];
-
-    [[recentSnaps itemAtIndex:index] setTitle:label];
-  }
-}
-
 - (void)addRecentSnapshotWithString:(NSString*)file
 {
-  NSMenuItem *menuItem;
-  NSFileManager *manager = [NSFileManager defaultManager];
-
-  /* A queued Settings refresh may arrive after terminal machine failure. */
   if( [[EmulationSessionController instance] isStopping] ) return;
+  [self insertRecentSnapshot:file persist:YES];
+}
 
-  /* We only work with absolute paths */
-  if([file characterAtIndex:0] != '/') return;
+- (void)insertRecentSnapshot:(NSString *)file persist:(BOOL)persist
+{
+  if( ![file hasPrefix:@"/"] || ![[NSFileManager defaultManager] fileExistsAtPath:file] ) return;
 
-  if(![manager fileExistsAtPath:file]) return;
+  /* Each menu item owns its full path. No parallel arrays or core settings
+     need to stay in sync when a duplicate moves or an old item falls off. */
+  NSInteger index = [recentSnaps indexOfItemWithRepresentedObject:file];
+  if( index == 0 ) return;
+  if( index > 0 ) [recentSnaps removeItemAtIndex:index];
+  NSMenuItem *item = [recentSnaps insertItemWithTitle:[file lastPathComponent]
+                    action:@selector(openRecent:) keyEquivalent:@"" atIndex:0];
+  [item setTarget:self];
+  [item setRepresentedObject:[[file copy] autorelease]];
+  if( [recentSnaps numberOfItems] > recent_snapshots_limit )
+    [recentSnaps removeItemAtIndex:recent_snapshots_limit];
 
-  /* If the snapname is already in the list, remove it to add it at the start */
-  if([settings_current.cocoa->recent_snapshots containsObject:file] == YES) {
-    unsigned index = [settings_current.cocoa->recent_snapshots
-                        indexOfObject:file];
-    [settings_current.cocoa->recent_snapshots removeObjectAtIndex:index];
-    [recentSnaps removeItemAtIndex:index];
-    [recentSnapFileNames removeObjectAtIndex:index];
+  NSArray *paths = [[recentSnaps itemArray] valueForKey:@"representedObject"];
+  NSCountedSet *names = [NSCountedSet setWithArray:[paths valueForKey:@"lastPathComponent"]];
+  for( NSMenuItem *entry in [recentSnaps itemArray] ) {
+    NSString *path = [entry representedObject];
+    NSString *title = [path lastPathComponent];
+    if( [names countForObject:title] > 1 ) {
+      NSString *parent = [[path stringByDeletingLastPathComponent] stringByAbbreviatingWithTildeInPath];
+      title = [NSString stringWithFormat:@"%@ - %@", title, parent];
+    }
+    [entry setTitle:title];
   }
 
-  NSArray *pathComponents = [file pathComponents];
-  NSString *displayFile = [NSString stringWithString:[pathComponents lastObject]];
-
-  BOOL foundFile = NO;
-
-  if([recentSnapFileNames containsObject:displayFile] == YES) {
-    foundFile = YES;
-  }
-
-  menuItem = [[NSMenuItem allocWithZone:[NSMenu menuZone]]
-               initWithTitle:displayFile action:@selector(openRecent:)
-               keyEquivalent:@""];
-  [menuItem setTarget:self];
-  [recentSnaps insertItem:menuItem atIndex:0];
-  
-  if([settings_current.cocoa->recent_snapshots count] == NUM_RECENT_ITEMS) {
-    [settings_current.cocoa->recent_snapshots removeLastObject];
-    [recentSnaps removeItemAtIndex:[recentSnaps numberOfItems]-1];
-    [recentSnapFileNames removeLastObject];
-  }
-  
-  [settings_current.cocoa->recent_snapshots insertObject:file atIndex:0];
-  [recentSnapFileNames insertObject:displayFile atIndex:0];
-
-  if(foundFile == YES) {
-    [self generateUniqueLabels:displayFile];
-  }
+  /* Open Recent is native history, independent of emulator autosave. */
+  if( persist ) [[NSUserDefaults standardUserDefaults] setObject:paths forKey:recent_snapshots_key];
 }
 
 - (void)addRecentSnapshot:(const char *)filename
@@ -2332,13 +2267,8 @@ save_as_exit:
 
 - (void)clearRecentSnapshots
 {
-  int numMenuItems = [recentSnaps numberOfItems];
-  int i;
-  for ( i=0; i<numMenuItems; i++ ) {
-    [recentSnaps removeItemAtIndex:0];
-  }
-  [settings_current.cocoa->recent_snapshots removeAllObjects];
-  [recentSnapFileNames removeAllObjects];
+  [recentSnaps removeAllItems];
+  [[NSUserDefaults standardUserDefaults] removeObjectForKey:recent_snapshots_key];
 }
 
 - (void)setTitle:(NSString*)title
