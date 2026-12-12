@@ -115,8 +115,8 @@ See the [Printer Emulation](printer.html) section for more details.
 
 OPTION | DESCRIPTION
 :--- | :---
-*Emulate printers* | Specify whether emulation should include a printer.
-*Emulate ZX Printer* | If this option is selected, Fuse will emulate the ZX Printer.
+*Emulate printers* | Connect a printer to the serial or parallel port. Turning this off stops output from these ports without disabling the ports themselves or the ZX Printer.
+*Emulate ZX Printer* | Connect the ZX Printer independently of the serial and parallel printers. When disconnected, the ZX Printer does not respond or save output.
 *Graphic Output File* | Specify the file name and location for the printer graphics output file.
 *Text Output File* | Specify the file name and location for the printer text output file.
 

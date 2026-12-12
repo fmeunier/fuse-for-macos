@@ -13,7 +13,7 @@ supported types are:
 Previews and thumbnails are available for standard Spectrum screens, MLT
 MultiColour screens, and Timex HiColour and HiRes screens.
 
-## Snapshots (SZX, Z80, SNA, etc.)
+## Snapshots (SZX, Z80, SNA, EZX, etc.)
 
 The current emulated screen is reconstructed from the snapshot and used for its
 preview and thumbnail. Supported modes include standard, Timex HiColour and

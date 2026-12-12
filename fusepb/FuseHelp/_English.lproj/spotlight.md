@@ -18,7 +18,7 @@ original price, loader, origin, comment, audio channel count, duration, supporte
 machines and peripherals. It also indexes the filenames in ROM header blocks.
 Simpler tape formats may expose only the metadata available in those files.
 
-## Snapshots (SZX, Z80, SNA, etc.)
+## Snapshots (SZX, Z80, SNA, EZX, etc.)
 
 Machine type, and status of the enabled joysticks (Kempston, Cursor, Sinclair,
 Timex and Fuller), ZXATASP and ZXCF IDE peripherals, Interface II and Timex dock

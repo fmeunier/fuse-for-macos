@@ -9,9 +9,11 @@ the 128, Timex and Russian clone machines), with quite faithful emulation of the
 display and sound.
 
 The emulator can load Z80, SNA (also `.snapshot`), SZX (also `.zx-state`), SP,
-SNP, ZXS, +D (MGTSNP), and D40/D80 (.S) snapshots, as well as TAP, TZX and PZX
-virtual-tape files. Saving to SZX, Z80, and SNA snapshots and TZX, TAP, PZX and
-CSW tape files is supported. The SLT extension to the Z80 format is partly supported
+SNP, ZXS, +D (MGTSNP), D40/D80 (.S) and EmuZWin (`.ezx`) snapshots, as well as
+TAP, TZX and PZX virtual-tape files. Fuse can open both packed and unpacked EZX
+snapshots but cannot write EZX files. To save the current state, choose
+*File > Save Snapshot As…* and select SZX, Z80 or SNA. Fuse can also save TZX,
+TAP, PZX and CSW tape files. The SLT extension to the Z80 format is partly supported
 (enough for multi-load games); however, loading of the old DAT-file variant is
 not.
 

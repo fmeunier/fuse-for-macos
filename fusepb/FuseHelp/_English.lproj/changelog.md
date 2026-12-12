@@ -3,6 +3,25 @@ title: What's New In Fuse?
 description: This section describes the changes for recent versions of the Fuse emulator.
 ---
 
+## What's new in Fuse for macOS 1.10.2
+
+### Snapshots and emulation:
+* Open EmuZWin (`.ezx`) snapshots (XJ and Fredrick Meunier). Finder also supports Quick Look previews, thumbnails and Spotlight indexing for these files.
+* Emulate floating bus behaviour on the Spectrum +2A and +3 (fixes bug #360; thanks, Woody, Nicholas Naime, Sergio Baldoví and Rob Pearmain).
+* Connect the ZX Printer independently of serial and parallel printers (fixes bug #277; thanks, Stuart Brady). See [Printer Emulation](printer.html).
+* Correct screenshot capture on Timex displays.
+
+### Disk and tape improvements:
+* Improve reading of extended DSK images with oversized tracks (fixes bug #473) (Gergely Szasz and Fredrick Meunier).
+* Track floppy drive motor state even when no disk is inserted, and reject truncated UDI disk image headers.
+* Avoid repeatedly checking for loader patterns during accelerated loading (patch #530) and report reset failures during tape autoload.
+
+### macOS improvements:
+* Keep the debugger window open without blocking the rest of the application while emulation is stopped.
+* Stop RZX recording or playback before resetting or changing machines.
+* Fix a crash when saving a modified +3 disk during ejection and improve error reporting when saving media.
+* Fix overlapping controls and delayed menus in Real Joystick Setup. Start normally when a configured joystick is disconnected, without losing its settings.
+
 ## What's new in Fuse for macOS 1.10.1
 
 ### Tape improvements:

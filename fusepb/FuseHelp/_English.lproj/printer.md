@@ -11,13 +11,22 @@ the different models:
 MACHINE | PRINTER
 :--- | :---
 *16, 48, TC2048, TC2068* | ZX Printer
-*128 , +2, Pentagon* | Serial printer (text-only)
+*128, +2, Pentagon* | Serial printer (text-only)
 *+2A, +3* | Parallel printer (text-only)
 
 <br>
-If Opus Discovery, +D or DISCiPLE emulation is in use and printer emulation is
-enabled, text-only emulation of the disk interface's parallel printer interface
-is provided.
+In [Peripherals preferences](peripherals.html), you can connect the two types
+of printer independently:
+
+* **Emulate printers** connects a text-only printer to the serial or parallel
+  port. The +2A and +3 have a built-in parallel port. Opus Discovery, +D and
+  DISCiPLE also provide a parallel port when the interface is enabled. Turning
+  this option off leaves the ports in place but stops serial and parallel
+  output. A disconnected parallel printer reports busy.
+* **Emulate ZX Printer** connects the ZX Printer on supported machines. It can
+  produce both graphics and decoded text even when *Emulate printers* is off.
+  The ZX Printer has no separate interface, so when disconnected it does not
+  respond or produce output.
 
 Any printout is appended to one (or both) of two files, depending on the printer
 \- these default to *printout.txt* for text output, and *printout.pbm* for
