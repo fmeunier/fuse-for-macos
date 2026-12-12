@@ -32,6 +32,7 @@
 #define DISK_X 243
 #define DISK_Y 218
 #define MAX_UPDATE_RECT 300
+#define INITIAL_DRAW_LIMIT 8
 
 typedef struct {
   vector_float4 position;
@@ -397,6 +398,7 @@ get_offset( int window_width, int window_height, int image_width,
   id <MTLCommandBuffer> command_buffer;
   id <MTLRenderCommandEncoder> command_encoder;
   DisplayFramebufferSlot *slot = nil;
+  NSUInteger drawn_publication;
   DisplayFramebuffer *slot_framebuffer;
   DisplayVertices vertices;
   float x_offset = 0.0f;
@@ -404,6 +406,7 @@ get_offset( int window_width, int window_height, int image_width,
   NSInteger i;
 
   [framebuffer_slot_lock lock];
+  drawn_publication = publication;
   for( i = [framebuffer_slots count] - 1; i >= 0; i-- ) {
     DisplayFramebufferSlot *candidate = [framebuffer_slots objectAtIndex:i];
 
@@ -422,7 +425,10 @@ get_offset( int window_width, int window_height, int image_width,
   render_pass_descriptor = [view currentRenderPassDescriptor];
   if( !drawable || !render_pass_descriptor || !command_queue ) {
     [framebuffer_slot_lock lock];
-    slot->state = DISPLAY_FRAMEBUFFER_SLOT_READY;
+    /* A newer publication can arrive while obtaining the drawable. */
+    slot->state = accepting_framebuffers && publication == drawn_publication
+                    ? DISPLAY_FRAMEBUFFER_SLOT_READY
+                    : DISPLAY_FRAMEBUFFER_SLOT_WRITABLE;
     [framebuffer_slot_lock unlock];
     return;
   }
@@ -457,19 +463,45 @@ get_offset( int window_width, int window_height, int image_width,
   } else if( command_encoder ) {
     [command_encoder endEncoding];
   }
-  if( slot ) {
-    [framebuffer_slot_lock lock];
-    [in_flight_command_buffers addObject:command_buffer];
-    [framebuffer_slot_lock unlock];
-    [command_buffer addCompletedHandler:^(id <MTLCommandBuffer> completed_buffer) {
+  [self trackDraw:command_buffer drawable:drawable slot:slot publication:drawn_publication];
+  [command_buffer presentDrawable:drawable];
+  [command_buffer commit];
+}
+
+/* A newly ordered window can skip its first drawable. The ROM may not
+   change the screen for another 19 frames. Retry the same slot only
+   after GPU completion, until presentation or a newer publication. */
+-(void) trackDraw:(id<MTLCommandBuffer>)command_buffer drawable:(id<MTLDrawable>)drawable
+             slot:(DisplayFramebufferSlot *)slot publication:(NSUInteger)drawn_publication
+{
+  [framebuffer_slot_lock lock];
+  BOOL initial_draw = initial_draws_remaining > 0;
+  if( initial_draw ) initial_draws_remaining--;
+  [in_flight_command_buffers addObject:command_buffer];
+  [framebuffer_slot_lock unlock];
+
+  if( initial_draw ) {
+    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+      if( shown.presentedTime == 0 ) return;
       [framebuffer_slot_lock lock];
-      slot->state = DISPLAY_FRAMEBUFFER_SLOT_WRITABLE;
-      [in_flight_command_buffers removeObject:completed_buffer];
+      /* Completion may already have queued a retry. Never release a
+         newer image, even if the worker has reused this same slot. */
+      if( publication == drawn_publication ) {
+        initial_draws_remaining = 0;
+        if( slot->state == DISPLAY_FRAMEBUFFER_SLOT_READY )
+          slot->state = DISPLAY_FRAMEBUFFER_SLOT_WRITABLE;
+      }
       [framebuffer_slot_lock unlock];
     }];
   }
-  [command_buffer presentDrawable:drawable];
-  [command_buffer commit];
+  [command_buffer addCompletedHandler:^(id<MTLCommandBuffer> completed_buffer) {
+    [framebuffer_slot_lock lock];
+    BOOL retry = accepting_framebuffers && publication == drawn_publication &&
+                 initial_draws_remaining > 0;
+    slot->state = retry ? DISPLAY_FRAMEBUFFER_SLOT_READY : DISPLAY_FRAMEBUFFER_SLOT_WRITABLE;
+    [in_flight_command_buffers removeObject:completed_buffer];
+    [framebuffer_slot_lock unlock];
+  }];
 }
 
 -(void) mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size
@@ -537,6 +569,9 @@ get_offset( int window_width, int window_height, int image_width,
 
   [framebuffer_slot_lock lock];
   if( accepting_framebuffers ) {
+    /* Only the first published image needs startup retries. */
+    publication++;
+    initial_draws_remaining = publication == 1 ? INITIAL_DRAW_LIMIT : 0;
     for( slot in framebuffer_slots ) {
       if( slot->state == DISPLAY_FRAMEBUFFER_SLOT_READY )
         slot->state = DISPLAY_FRAMEBUFFER_SLOT_WRITABLE;

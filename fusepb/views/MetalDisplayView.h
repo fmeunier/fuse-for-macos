@@ -20,6 +20,9 @@
   NSMutableArray *framebuffer_slots;
   NSMutableArray *in_flight_command_buffers;
   NSLock *framebuffer_slot_lock;
+  /* Protected by framebuffer_slot_lock. */
+  NSUInteger publication;
+  NSUInteger initial_draws_remaining;
   id <MTLTexture> red_cassette;
   id <MTLTexture> green_cassette;
   id <MTLTexture> red_mdr;

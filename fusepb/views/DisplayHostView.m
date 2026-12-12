@@ -18,7 +18,19 @@
 
 #define QZ_f 0x03
 
+static const int64_t initial_window_timeout = 2 * NSEC_PER_SEC;
+
+typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
+  DisplayWaitingForFrame,
+  DisplayWaitingForVisibility,
+  DisplayStarted
+};
+
 @implementation DisplayHostView
+{
+  BOOL first_frame_published; /* Worker only */
+  DisplayStartupState startup_state; /* Main thread only */
+}
 
 -(void) awakeFromNib
 {
@@ -39,8 +51,42 @@
   [presenter_view release];
 
   [[self window] setContentAspectRatio:NSMakeSize( 4.0, 3.0 )];
-  [self start];
   [[EmulationSessionController instance] startWithDisplayPresenter:self];
+
+  /* A debugger stop or pause can prevent the first frame indefinitely.
+     Give normal startup time to publish, then show the window regardless. */
+  dispatch_after( dispatch_time( DISPATCH_TIME_NOW, initial_window_timeout ),
+                  dispatch_get_main_queue(), ^{ [self showInitialWindow]; } );
+}
+
+-(void) showInitialWindow
+{
+  if( startup_state != DisplayWaitingForFrame ||
+      [[EmulationSessionController instance] isStopping] ) return;
+  startup_state = DisplayWaitingForVisibility;
+  NSWindow *window = [self window];
+  if( ![window isVisible] ) {
+    /* A startup debugger or alert may already have keyboard focus. */
+    if( [NSApp keyWindow] ) [window orderFront:nil];
+    else [window makeKeyAndOrderFront:nil];
+  }
+  [self startWhenVisible];
+}
+
+-(void) startWhenVisible
+{
+  /* Ordering a window front can precede actual visibility. Keep the first
+     framebuffer ready until Metal can present it. */
+  if( startup_state != DisplayWaitingForVisibility ||
+      !( self.window.occlusionState & NSWindowOcclusionStateVisible ) ||
+      [[EmulationSessionController instance] isStopping] ) return;
+  startup_state = DisplayStarted;
+  [self start];
+}
+
+-(void) windowDidChangeOcclusionState:(NSNotification *)notification
+{
+  [self startWhenVisible];
 }
 
 -(void) applyFramebuffer:(DisplayFramebuffer *)framebuffer
@@ -56,6 +102,10 @@
 -(void) publishFramebuffer:(DisplayFramebuffer *)framebuffer
 {
   [display_presenter publishFramebuffer:framebuffer];
+  if( !first_frame_published ) {
+    first_frame_published = YES;
+    dispatch_async( dispatch_get_main_queue(), ^{ [self showInitialWindow]; } );
+  }
 }
 
 -(void) removeFramebuffer

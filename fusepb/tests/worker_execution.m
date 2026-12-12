@@ -26,6 +26,15 @@ static BOOL (*runTurn)(id, SEL, BOOL, unsigned long);
 static unsigned int phase;
 static BOOL audio;
 static BOOL quitting;
+static BOOL earlyBreak;
+
+static NSWindow *
+emulator_window( void )
+{
+  for( NSWindow *window in NSApp.windows )
+    if( [window.frameAutosaveName isEqual:@"MainWindow"] ) return window;
+  return nil;
+}
 
 static void
 select_machine( NSString *name )
@@ -63,6 +72,7 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
   advanced = count = 0;
   dispatch_async( dispatch_get_main_queue(), ^{
     if( phase >= 3 || fabs( hz - ( phase == 1 ? 60 : 50 ) ) > 1 ) return;
+    assert( emulator_window().visible );
     fprintf( stderr, "execution: %.2f Hz, %u %s turns, %u frames\n", hz,
              turns, frame ? "frame" : "budget", frames );
     if( frame ) assert( turns == frames );
@@ -79,8 +89,26 @@ check_panel( NSTimer *timer )
 {
   static unsigned long long generation;
   static NSUInteger index;
-  if( phase != 3 ) return;
+  if( !earlyBreak && phase != 3 ) return;
   DebuggerController *panel = [DebuggerController singleton];
+  if( earlyBreak ) {
+    /* No frame can be published at a PC-zero stop. The window should be
+       hidden initially, then appear without taking the debugger's focus. */
+    if( !panel.window.visible ) return;
+    NSWindow *window = emulator_window();
+    assert( window );
+    if( !phase ) {
+      assert( !window.visible );
+      phase = 1;
+    }
+    if( !window.visible ) return;
+    assert( !window.keyWindow );
+    fprintf( stderr, "execution: startup debugger fallback passed\n" );
+    [timer invalidate];
+    quitting = YES;
+    [NSApp terminate:nil];
+    return;
+  }
   NSDictionary *display = [panel valueForKey:@"workerDisplay"];
   unsigned long long next = [display[@"generation"] unsignedLongLongValue];
   if( next <= generation ) return;
@@ -126,6 +154,7 @@ check_panel( NSTimer *timer )
 + (void)load
 {
   audio = getenv( "FUSE_TEST_AUDIO" ) != NULL;
+  earlyBreak = getenv( "FUSE_TEST_EARLY_BREAK" ) != NULL;
   Method method = class_getInstanceMethod( objc_getClass( "Emulator" ),
                                           @selector(runWorkerFrame:budget:) );
   assert( method );

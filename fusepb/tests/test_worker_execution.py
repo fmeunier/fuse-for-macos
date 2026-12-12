@@ -27,7 +27,7 @@ def build(folder):
   return app / 'Contents/MacOS/Fuse'
 
 
-def exercise(executable, sound, home):
+def exercise(executable, sound, home, early_break=False):
   home.mkdir()
   env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
   if sound:
@@ -36,6 +36,11 @@ def exercise(executable, sound, home):
     env.pop('FUSE_TEST_AUDIO', None)
   command = [str(executable), '--sound' if sound else '--no-sound',
              '--no-autosave-settings', '--no-confirm-actions', '--machine=48']
+  if early_break:
+    command.append('--debugger-command=break 0')
+    env['FUSE_TEST_EARLY_BREAK'] = '1'
+  else:
+    env.pop('FUSE_TEST_EARLY_BREAK', None)
   with (home / 'output').open('w+') as log:
     try:
       subprocess.run(command, cwd=home, env=env, stdout=log, stderr=log,
@@ -51,9 +56,11 @@ def exercise(executable, sound, home):
 def main():
   with tempfile.TemporaryDirectory(prefix='fuse-worker-execution-') as directory:
     folder = Path(directory)
+    subprocess.run(['python3', str(Path(__file__).with_name('test_initial_draw.py'))], check=True)
     executable = build(folder)
     for sound in (False, True):
       exercise(executable, sound, folder / ('audio' if sound else 'silent'))
+    exercise(executable, False, folder / 'early-break', early_break=True)
 
 
 if __name__ == '__main__':
