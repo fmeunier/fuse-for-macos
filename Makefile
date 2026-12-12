@@ -144,6 +144,12 @@ test-disk-save:
 test-worker-lifecycle:
 	python3 fusepb/tests/test_worker_lifecycle.py --app '$(FUSE_APP)'
 
+## Exercise native timing, watchpoints and stopped quit in an isolated build.
+## Requires a logged-in macOS desktop with an audio output device.
+.PHONY: test-worker-execution
+test-worker-execution:
+	python3 fusepb/tests/test_worker_execution.py
+
 ## Run released upstream host lifecycle/audio checks in a temporary null-UI build.
 ## Requires make fuse first, Autotools, pkg-config and GLib.
 test-host-reference:

@@ -289,6 +289,8 @@ static worker_debugger workerDebugger;
     });
   }
 
+  /* Initialization time is not a silent-mode execution budget. */
+  time = CFAbsoluteTimeGetCurrent();
   while( !fuse_exiting ) {
     @autoreleasepool {
       [self serviceWorkerTurn];
@@ -351,8 +353,6 @@ static worker_debugger workerDebugger;
   ctrlDown = NO;
   shiftDown = NO;
   commandDown = NO;
-
-  time = CFAbsoluteTimeGetCurrent();  /* set emulation time start time */
 
   return self;
 }
@@ -536,6 +536,8 @@ static worker_debugger workerDebugger;
     fuse_emulation_unpause();
   }
 
+  /* Never charge time spent paused (including Settings) to the next turn. */
+  time = CFAbsoluteTimeGetCurrent();
   [self startEmulationTimer];
 }
 

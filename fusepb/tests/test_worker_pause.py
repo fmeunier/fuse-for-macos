@@ -88,8 +88,12 @@ int main(void) {
     core_pauses = 1;
     [e pause]; assert(e->isPaused == 1 && core_pauses == 2 && host_owned && stops == 1);
     [e pause]; assert(e->isPaused == 2 && core_pauses == 2 && stops == 1);
+    e->time = 1;
     [e unpause]; assert(e->isPaused == 1 && core_pauses == 2 && starts == 0);
+    assert(e->time == 1);
+    CFAbsoluteTime resumed = CFAbsoluteTimeGetCurrent();
     [e unpause]; assert(e->isPaused == 0 && core_pauses == 1 && starts == 1 && !host_owned);
+    assert(e->time >= resumed);
     core_pauses = 0;
     /* STARTING/RUNNING host rejection retains legacy nested semantics. */
     busy = 1; [e pause]; [e pause];
