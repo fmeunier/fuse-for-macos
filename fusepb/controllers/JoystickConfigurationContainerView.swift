@@ -143,7 +143,7 @@ private struct JoystickConfigurationPaneView: View {
       Text(label)
         .frame(width: labelWidth, alignment: .leading)
 
-      selectionMenu(options: joystickConfigurationKeyOptions, selection: selection)
+      selectionMenu(label: label, options: joystickConfigurationKeyOptions, selection: selection)
     }
   }
 
@@ -152,29 +152,18 @@ private struct JoystickConfigurationPaneView: View {
       Text(label)
         .frame(width: labelWidth, alignment: .leading)
 
-      selectionMenu(options: joystickAxisOptions, selection: selection)
+      selectionMenu(label: label, options: joystickAxisOptions, selection: selection)
     }
   }
 
-  private func selectionMenu(options: [JoystickConfigurationOption], selection: Binding<Int>) -> some View {
-    Menu {
+  private func selectionMenu(label: String, options: [JoystickConfigurationOption], selection: Binding<Int>) -> some View {
+    Picker(label, selection: selection) {
       ForEach(options) { option in
-        Button {
-          selection.wrappedValue = option.value
-        } label: {
-          if option.value == selection.wrappedValue {
-            Label(option.title, systemImage: "checkmark")
-          } else {
-            Text(option.title)
-          }
-        }
+        Text(option.title).tag(option.value)
       }
-    } label: {
-      Text(selectedTitle(for: selection.wrappedValue, in: options))
-        .lineLimit(1)
-        .truncationMode(.tail)
-      .frame(width: pickerWidth, alignment: .leading)
     }
+    .labelsHidden()
+    .pickerStyle(.menu)
     .frame(width: pickerWidth, alignment: .leading)
   }
 
@@ -186,10 +175,6 @@ private struct JoystickConfigurationPaneView: View {
       Color.clear
         .frame(width: buttonWidth, height: 32)
     }
-  }
-
-  private func selectedTitle(for value: Int, in options: [JoystickConfigurationOption]) -> String {
-    options.first(where: { $0.value == value })?.title ?? options.first?.title ?? ""
   }
 
   private func button(forRow row: Int, column: Int) -> JoystickConfigurationButton {

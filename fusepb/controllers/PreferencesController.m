@@ -572,7 +572,12 @@ cocoa_video_machine_is_timex_disabled( void )
                                         init];
   }
 
-  [joystickConfigurationController showWindow:sender];
+  /* Let SwiftUI finish the Setup button action before entering another
+     modal loop. Settings is already running in the modal panel mode. */
+  [[NSRunLoop mainRunLoop] performInModes:@[ NSModalPanelRunLoopMode ] block:^{
+    if( [NSApp modalWindow] == [self window] )
+      [joystickConfigurationController showWindow:sender];
+  }];
 }
 
 - (IBAction)chooseROMFile:(id)sender
