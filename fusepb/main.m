@@ -59,9 +59,7 @@ int main(int argc, char *argv[])
       settings_current.show_version ) return 0;
 
   retval = NSApplicationMain( argc, (const char**)argv );
-  
-  cocoa_fuse_end();
-  
+
   [pool release];
 
   return retval;

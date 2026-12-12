@@ -35,6 +35,7 @@
 @interface Emulator : NSObject
 {
   int isPaused;
+  BOOL hostPauseOwned;
   NSTimer* timer;
   CFAbsoluteTime time;
   float timerInterval;
@@ -76,8 +77,11 @@
 -(int) tapeClose;
 -(void) tapeWindowInitialise;
 -(void) cocoaBreak;
+-(void) submitDebuggerCommand:(NSString *)command generation:(unsigned long long)generation
+                          top:(unsigned short)top;
 -(void) pause;
 -(void) unpause;
+-(void) applyMachinePreference;
 -(void) reset;
 -(void) hard_reset;
 -(void) nmi;

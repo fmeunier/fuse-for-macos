@@ -16,5 +16,5 @@ assert "dispatch_get_main_queue()" in failure
 assert '[alert setMessageText:@"Fuse could not start"]' in failure
 assert '[alert addButtonWithTitle:@"Quit"]' in failure
 assert "[alert runModal];" in failure
-assert end < wrapper.index("  cocoa_fuse_end();", end)
+assert end < wrapper.index("  fuse_shutdown();", end)
 print("cocoa-startup-failure-guard: passed (source checks)")

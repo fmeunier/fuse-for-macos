@@ -1177,14 +1177,9 @@ save_as_exit:
 
 - (IBAction)cocoa_break:(id)sender
 {
-  if ( paused ) {
-    debugger_mode = DEBUGGER_MODE_HALTED;
-    paused = 0;
-    [[DebuggerController singleton] debugger_activate:nil];
-  } else {
-    [[EmulationSessionController instance] cocoaBreak];
-  }
-  [self setPauseState];
+  /* Arm the stop before releasing only the user's explicit pause. */
+  [[EmulationSessionController instance] cocoaBreak];
+  if( paused ) [self pause:sender];
 }
 
 - (IBAction)showRollbackPane:(id)sender

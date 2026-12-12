@@ -25,6 +25,8 @@
 
 #import "EmulationSessionController.h"
 #import "Emulator.h"
+#import "DebuggerController.h"
+#import "DebuggerDisplay.h"
 
 #include "dck.h"
 #include "debugger/debugger.h"
@@ -32,6 +34,8 @@
 #include "divmmc.h"
 #include "event.h"
 #include "fuse.h"
+#include "fuse-host.h"
+#include "fuse-host-input.h"
 #include "main.h"
 #include "if1.h"
 #include "if2.h"
@@ -58,6 +62,7 @@
 #include "phantom_typist.h"
 #include "ui/cocoa/cocoascreenshot.h"
 #include "ui/ui.h"
+#include "ui/uijoystick.h"
 #include "ui/uimedia.h"
 #include "utils.h"
 #include "z80/z80.h"
@@ -109,6 +114,65 @@ cocoa_preflight_saved_machine( int argc, char **argv )
 @implementation Emulator
 
 static Emulator *instance = nil;
+/* Only the singleton core's owner thread accesses this gate. */
+static worker_debugger workerDebugger;
+
+-(void) publishDebuggerStop:(worker_debugger_stop *)stop
+{
+  debugger_display_send( stop, debugger_output_base == 10, ^(NSDictionary *display) {
+    EmulationSessionController *session = [EmulationSessionController instance];
+    if( ![session isEmulatorRunning] ) return;
+    [[DebuggerController singleton] showWorkerDisplay:display
+      request:^(unsigned long long generation, unsigned short top, NSString *command) {
+        [session submitDebuggerCommand:command generation:generation top:top];
+      }];
+  } );
+  worker_debugger_stop_clear( stop );
+}
+
+-(void) submitDebuggerCommand:(NSString *)command generation:(unsigned long long)generation
+                          top:(unsigned short)top
+{
+  worker_debugger_stop next;
+  fuse_host_operation_result parsed, result;
+  if( fuse_exiting || !workerDebugger.stopped || generation != workerDebugger.generation ) return;
+  result = worker_debugger_command( &workerDebugger, generation, [command UTF8String],
+                                    top, &parsed, &next );
+  if( result == FUSE_HOST_OPERATION_EXITING ) return;
+  if( result != FUSE_HOST_OPERATION_OK ) {
+    ui_error( UI_ERROR_ERROR, "Could not refresh debugger (status %d)", result );
+    return;
+  }
+  if( workerDebugger.stopped ) {
+    [self publishDebuggerStop:&next];
+  } else {
+    dispatch_async( dispatch_get_main_queue(), ^{
+      [[DebuggerController singleton] workerResumed:generation];
+    });
+    time = CFAbsoluteTimeGetCurrent();
+    if( !isPaused ) [self startEmulationTimer];
+  }
+}
+
+-(BOOL) runWorkerFrame:(BOOL)frame budget:(unsigned long)budget
+{
+  worker_debugger_stop stop;
+  fuse_run_result result;
+
+  if( workerDebugger.stopped || isPaused || fuse_exiting ) return NO;
+  /* Sample physical input once per host turn, independent of frame count. */
+  ui_joystick_poll();
+  result = worker_debugger_turn( &workerDebugger, frame, budget );
+  if( result == FUSE_RUN_COMPLETED ) return YES;
+  if( result == FUSE_RUN_DEBUGGER_STOPPED && !workerDebugger.stopped ) {
+    [self stopEmulationTimer];
+    if( worker_debugger_park( &workerDebugger, &stop ) == FUSE_HOST_OPERATION_OK )
+      [self publishDebuggerStop:&stop];
+    else
+      ui_error( UI_ERROR_ERROR, "Could not capture debugger state" );
+  }
+  return NO;
+}
 
 +(Emulator *) instance
 {
@@ -155,20 +219,26 @@ static Emulator *instance = nil;
     });
   }
 
+  BOOL audioWaiting = NO;
   while( !fuse_exiting ) {
     NSAutoreleasePool *iteration_pool = [[NSAutoreleasePool alloc] init];
-    BOOL audio_driven = !isPaused && sound_enabled;
+    BOOL audio_driven = !isPaused && !workerDebugger.stopped && sound_enabled;
 
     /* Audio admission paces active playback. Service pending commands before
        each complete frame, without waiting for the next timer tick. Paused
        and silent execution retain the blocking run loop and timer path. */
-    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
-        beforeDate:audio_driven ? [NSDate distantPast] : [NSDate distantFuture]];
+    NSDate *deadline = [NSDate distantFuture];
+    if( audio_driven ) {
+      /* A rejected or interrupted turn has no audio backpressure. */
+      deadline = audioWaiting ? [NSDate dateWithTimeIntervalSinceNow:timerInterval]
+                              : [NSDate distantPast];
+    }
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:deadline];
 
     /* Commands may have paused, stopped or reconfigured audio. Recheck after
        servicing them; sound teardown and production stay on this thread. */
-    if( !fuse_exiting && !isPaused && sound_enabled ) {
-      cocoa_fuse_run_frame();
+    if( !fuse_exiting && !isPaused && !workerDebugger.stopped && sound_enabled ) {
+      audioWaiting = ![self runWorkerFrame:YES budget:0];
       time = CFAbsoluteTimeGetCurrent();
     }
     [iteration_pool drain];
@@ -177,7 +247,7 @@ static Emulator *instance = nil;
   [self stopEmulationTimer];
   [serverConnection invalidate];
 
-  cocoa_fuse_end();
+  fuse_shutdown();
 
   /* Only the main thread may terminate AppKit. Report completion after
      core shutdown, including for UI-initiated quits. */
@@ -212,6 +282,7 @@ static Emulator *instance = nil;
   timer = nil;
   timerInterval = 1.0f / 50.0f;
   isPaused = 0;
+  hostPauseOwned = NO;
 
   optDown = NO;
   ctrlDown = NO;
@@ -228,7 +299,7 @@ static Emulator *instance = nil;
   CFTimeInterval nowTime = CFAbsoluteTimeGetCurrent();
   CFTimeInterval deltaTime = nowTime - time;
   /* Audio-driven frames run in connectWithPorts:, not in timer callbacks. */
-  if( !fuse_exiting && !isPaused && !sound_enabled &&
+  if( !fuse_exiting && !isPaused && !workerDebugger.stopped && !sound_enabled &&
       deltaTime > 0.0 && deltaTime <= 1.0 ) { /* skip pauses */
     [self updateEmulationForTimeDelta:deltaTime];
   }
@@ -246,7 +317,7 @@ static Emulator *instance = nil;
 /* given a delta time in seconds, update overall emulation state */
 -(void) updateEmulationForTimeDelta:(CFTimeInterval)deltaTime
 {
-  if( fuse_exiting || isPaused || sound_enabled ) return;
+  if( fuse_exiting || isPaused || workerDebugger.stopped || sound_enabled ) return;
 
   /* If we're fastloading, keep running frames until we have used up 95% of
      the timer interval. */
@@ -254,7 +325,7 @@ static Emulator *instance = nil;
     int done = 0;
     CFTimeInterval startTime = CFAbsoluteTimeGetCurrent();
     while( !done && !fuse_exiting && !sound_enabled ) {
-      cocoa_fuse_run_frame();
+      if( ![self runWorkerFrame:YES budget:0] ) break;
       CFTimeInterval endTime = CFAbsoluteTimeGetCurrent();
       if( (endTime - startTime) > (0.95 * timerInterval) ) 
         done = 1;
@@ -266,7 +337,7 @@ static Emulator *instance = nil;
     libspectrum_dword time_tstates = deltaTime *
                                      machine_current->timings.processor_speed *
                                      speed + 0.5;
-    cocoa_fuse_run_tstates( time_tstates );
+    if( time_tstates ) [self runWorkerFrame:NO budget:time_tstates];
   }
 }
 
@@ -337,14 +408,32 @@ static Emulator *instance = nil;
 
 -(void) cocoaBreak
 {
-  debugger_mode = DEBUGGER_MODE_HALTED;
+  if( workerDebugger.stopped ) {
+    /* Reopen a parked stop, including after a failed display refresh. */
+    worker_debugger_stop stop;
+    if( worker_debugger_snapshot( &workerDebugger, &stop, -1 ) == FUSE_HOST_OPERATION_OK )
+      [self publishDebuggerStop:&stop];
+  } else {
+    fuse_host_debugger_break();
+  }
 }
 
 -(void) pause
 {
-  fuse_emulation_pause();
+  fuse_host_operation_result result;
 
   if( isPaused++ ) return;
+
+  result = fuse_host_set_paused( 1 );
+  if( result == FUSE_HOST_OPERATION_OK ||
+      result == FUSE_HOST_OPERATION_MEDIA_ERROR ) {
+    /* MEDIA_ERROR still owns Pause: RZX finalization may have failed. */
+    hostPauseOwned = YES;
+  } else {
+    /* Startup and synchronous legacy callbacks are not host-operation turns. */
+    hostPauseOwned = NO;
+    fuse_emulation_pause();
+  }
 
   if( timer != nil ) {
     [self stopEmulationTimer];
@@ -353,25 +442,54 @@ static Emulator *instance = nil;
 
 -(void) unpause
 {
-  fuse_emulation_unpause();
+  fuse_host_operation_result result;
 
-  if( --isPaused ) return;
+  if( !isPaused || --isPaused ) return;
+
+  if( hostPauseOwned ) {
+    result = fuse_host_set_paused( 0 );
+    if( result != FUSE_HOST_OPERATION_OK &&
+        result != FUSE_HOST_OPERATION_FAILED ) {
+      /* Keep our pause until the owner can release it between turns. */
+      isPaused = 1;
+      return;
+    }
+    hostPauseOwned = NO;
+  } else {
+    fuse_emulation_unpause();
+  }
 
   [self startEmulationTimer];
 }
 
+/* Stop RZX while its frame clock and event queue still belong to the old
+   machine. Neither reset nor selection by ID does this for the frontend. */
+static int
+stop_rzx_before_reset( void )
+{
+  if( rzx_recording && rzx_stop_recording() ) return 1;
+  if( rzx_playback && rzx_stop_playback( 1 ) ) return 1;
+  return 0;
+}
+
+-(void) applyMachinePreference
+{
+  if( !strcmp( machine_current->id, settings_current.start_machine ) ) return;
+  if( stop_rzx_before_reset() ||
+      fuse_host_select_machine( settings_current.start_machine ) != FUSE_HOST_OPERATION_OK ) {
+    settings_set_string( &settings_current.start_machine, machine_current->id );
+    ui_error( UI_ERROR_ERROR, "Could not apply the selected machine" );
+  }
+}
+
 -(void) reset
 {
-  if( rzx_recording && rzx_stop_recording() ) return;
-  if( rzx_playback && rzx_stop_playback( 1 ) ) return;
-  machine_reset( 0 );
+  if( !stop_rzx_before_reset() ) machine_reset( 0 );
 }
 
 -(void) hard_reset
 {
-  if( rzx_recording && rzx_stop_recording() ) return;
-  if( rzx_playback && rzx_stop_playback( 1 ) ) return;
-  machine_reset( 1 );
+  if( !stop_rzx_before_reset() ) machine_reset( 1 );
 }
 
 -(void) nmi
@@ -747,7 +865,7 @@ static Emulator *instance = nil;
 
 -(void) startEmulationTimer
 {
-  if( timer == nil ) {
+  if( timer == nil && !workerDebugger.stopped ) {
     timer = [[NSTimer scheduledTimerWithTimeInterval: timerInterval
                       target:self selector:@selector(updateEmulation:)
                       userInfo:self repeats:true] retain];

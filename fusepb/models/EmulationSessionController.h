@@ -64,8 +64,11 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) tapeClear;
 -(void) tapeWindowInitialise;
 -(void) cocoaBreak;
+-(void) submitDebuggerCommand:(NSString *)command generation:(unsigned long long)generation
+                          top:(unsigned short)top;
 -(void) pause;
 -(void) unpause;
+-(void) applyMachinePreference;
 -(void) reset;
 -(void) hard_reset;
 -(void) nmi;

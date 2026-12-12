@@ -512,9 +512,7 @@ cocoa_video_machine_is_timex_disabled( void )
   /* Values in shared defaults have been updated, pass them onto Fuse */
   read_config_file( &settings_current );
 
-  if( strcmp( machine_current->id, settings_current.start_machine ) ) {
-    machine_select_id( settings_current.start_machine );
-  }
+  [[EmulationSessionController instance] applyMachinePreference];
 
   // B&W TV status may have changed
   display_refresh_all();

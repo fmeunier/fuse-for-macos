@@ -55,7 +55,18 @@ static int machine_reset(int hard) {
   assert(!rzx_playback && !rzx_recording);
   reset_count++; last_hard = hard; return 0;
 }
+static struct { const char *id; } machine = { "48" }, *machine_current = &machine;
+static struct { const char *start_machine; } settings_current = { "48" };
+static int switches, errors;
+#define FUSE_HOST_OPERATION_OK 0
+static int fuse_host_select_machine(const char *name) {
+  assert(!rzx_playback && !rzx_recording);
+  machine.id = name; switches++; return FUSE_HOST_OPERATION_OK;
+}
+static void settings_set_string(const char **dst, const char *src) { *dst = src; }
+static void ui_error(ui_error_level severity, const char *message) { errors++; }
 @interface TestEmulator : NSObject
+- (void)applyMachinePreference;
 - (void)reset;
 - (void)hard_reset;
 @end
@@ -102,6 +113,14 @@ int main(void) {
     fail_stop = 1; rzx_recording = 1; [emulator reset];
     assert(rzx_recording && reset_count == 4);
     rzx_recording = 0;
+    fail_stop = 0; start_replay();
+    [emulator applyMachinePreference]; assert(rzx_playback && !switches);
+    settings_current.start_machine = "128";
+    [emulator applyMachinePreference]; assert(!rzx_playback && switches == 1);
+    settings_current.start_machine = "48"; rzx_recording = 1; fail_stop = 1;
+    [emulator applyMachinePreference];
+    assert(rzx_recording && switches == 1 && errors == 1);
+    assert(!strcmp(settings_current.start_machine, "128"));
     [emulator release]; libspectrum_error_function = old; libspectrum_end();
   }
   puts("rzx-reset: passed (actual libspectrum mismatch, Cocoa reset ordering)");
@@ -114,6 +133,8 @@ def main():
   emulator = (ROOT / 'fusepb/models/Emulator.m').read_text()
   ui = (ROOT / 'fuse/ui.c').read_text()
   source = (PREFIX + function(ui, 'libspectrum_error\nui_libspectrum_error(') + MIDDLE +
+            function(emulator, 'static int\nstop_rzx_before_reset(') + '\n' +
+            function(emulator, '-(void) applyMachinePreference\n') + '\n' +
             function(emulator, '-(void) reset\n') + '\n' +
             function(emulator, '-(void) hard_reset\n') + SUFFIX)
   deps = ROOT / 'fusepb/build/Fuse.build/DerivedSources/deps'

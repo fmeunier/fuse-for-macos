@@ -44,6 +44,8 @@ Other useful targets:
   make test                    # run the Quick Look unit test suite (FuseQuickLookTests)
   make test-core               # run core tests in the built app with isolated preferences
   make test-disk-save          # check native disk save/eject with AddressSanitizer
+  make test-host-reference     # test released upstream host contract with null UI/audio
+  make test-worker-lifecycle   # smoke-test native normal and debugger-exit shutdown
   make test-only               # run a single test; e.g. make test-only TEST=FuseQuickLookImageTests/test_scr_file_produces_bitmap_image
   make clean                   # remove Fuse build products
   make adhoc                   # ad-hoc sign and package as Fuse-adhoc.zip
@@ -68,6 +70,15 @@ temporary home and working directory. It supplies the source-fixture path,
 disables saving preferences and allows the tests' own synthetic ROM fixtures
 without changing normal bundle-only ROM lookup. No optional firmware download
 is required; these mapping checks do not replace testing real peripheral ROMs.
+
+`make test-host-reference` exports the `fuse-1.10.2` tag into a temporary
+workspace and runs upstream host lifecycle, operation and sound checks with the
+staged libspectrum. It also checks the worker debugger and asynchronous
+Foundation snapshot delivery against that core. It needs Autotools, pkg-config
+and GLib; it tests the null frontend, not the interactive Cocoa panel. Run `python3 fusepb/tests/test_host_reference.py --keep`
+to retain its build and logs. `make test-worker-lifecycle` runs the built app
+with isolated preferences and checks normal and debugger-command shutdown; it
+requires a logged-in macOS session and does not automate the debugger panel.
 
 Signing and notarization
 

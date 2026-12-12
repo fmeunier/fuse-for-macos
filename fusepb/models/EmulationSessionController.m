@@ -237,6 +237,20 @@ overlay_item_state( ui_statusbar_state state )
 {
   [proxy_emulator cocoaBreak];
 }
+
+-(void) submitDebuggerCommand:(NSString *)command generation:(unsigned long long)generation
+                          top:(unsigned short)top
+{
+  if( ![self isEmulatorRunning] || stop_requested || !emulator_run_loop ) return;
+  NSString *text = [command copy];
+  CFRunLoopPerformBlock( emulator_run_loop, kCFRunLoopDefaultMode, ^{
+    [real_emulator submitDebuggerCommand:text generation:generation top:top];
+    /* A block alone need not return the parked run loop to its scheduler. */
+    CFRunLoopStop( CFRunLoopGetCurrent() );
+  });
+  [text release];
+  CFRunLoopWakeUp( emulator_run_loop );
+}
 -(void) pause
 {
   [proxy_emulator pause];
@@ -245,6 +259,11 @@ overlay_item_state( ui_statusbar_state state )
 {
   [proxy_emulator unpause];
 }
+-(void) applyMachinePreference
+{
+  [proxy_emulator applyMachinePreference];
+}
+
 -(void) reset
 {
   [proxy_emulator reset];
