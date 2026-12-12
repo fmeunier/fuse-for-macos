@@ -44,6 +44,9 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) publishFramebufferWithValue:(NSValue *)framebuffer_value;
 -(void) removeFramebuffer;
 -(void) stop;
+/* Run the ID-checked host reply on the worker. Return YES only when the
+   pending decision has been consumed and there is no follow-up request. */
+-(void) submitMediaDecision:(BOOL (^)(void))reply;
 -(void) checkMediaChangedForClose;
 -(void) completeCloseCheck:(BOOL)may_close;
 -(BOOL) isEmulatorRunning;

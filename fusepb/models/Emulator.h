@@ -38,6 +38,9 @@ BOOL cocoa_capture_machine_error( const char *message );
 {
   int isPaused;
   BOOL hostPauseOwned;
+  BOOL releasePending;
+  BOOL decisionPending;
+  BOOL audioWaiting;
   NSString *machineFailure;
   NSTimer* timer;
   CFAbsoluteTime time;
@@ -58,6 +61,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) connectWithPorts:(NSArray *)portArray;
 -(void) stop;
 
+-(void) resolveMediaDecision:(BOOL (^)(void))reply;
 -(void) startEmulationTimer;
 -(void) stopEmulationTimer;
 

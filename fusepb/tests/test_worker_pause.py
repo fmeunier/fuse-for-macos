@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise actual Cocoa pause methods against host/legacy ownership stubs."""
+"""Run Cocoa worker scheduling and pause methods with a real run loop and stub host."""
 import pathlib
 import subprocess
 import tempfile
@@ -33,16 +33,51 @@ static fuse_host_operation_result fuse_host_set_paused(int pause) {
   if(!pause && fail_resume) return FUSE_HOST_OPERATION_FAILED;
   return FUSE_HOST_OPERATION_OK;
 }
-@interface TestEmulator : NSObject { @public int isPaused; BOOL hostPauseOwned; id timer; }
+static int fuse_exiting, sound_enabled, turns, polls, errors;
+#define fuse_emulation_paused core_pauses
+#define UI_ERROR_ERROR 1
+#define ui_error(...) (errors++)
+typedef int worker_debugger_stop;
+typedef struct { int stopped; } worker_debugger;
+static worker_debugger workerDebugger;
+static fuse_run_result outcome;
+static void ui_joystick_poll(void) { polls++; }
+static fuse_run_result worker_debugger_turn(worker_debugger *worker, BOOL frame, unsigned long budget) {
+  assert(!worker->stopped && (frame || budget)); turns++; return outcome;
+}
+static int worker_debugger_park(worker_debugger *worker, worker_debugger_stop *stop) {
+  worker->stopped = 1; *stop = 1; return FUSE_HOST_OPERATION_OK;
+}
+@interface TestEmulator : NSObject {
+@public
+  int isPaused;
+  BOOL hostPauseOwned, releasePending, decisionPending, audioWaiting;
+  id timer, machineFailure;
+  CFAbsoluteTime time;
+  double timerInterval;
+}
 - (void)pause;
 - (void)unpause;
 - (void)startEmulationTimer;
 - (void)stopEmulationTimer;
 @end
 @implementation TestEmulator
-- (id)init { if((self = [super init])) timer = self; return self; }
+- (id)init { if((self = [super init])) { timer = self; timerInterval = .005; } return self; }
+- (void)publishDebuggerStop:(worker_debugger_stop *)stop { assert(*stop); }
 - (void)stopEmulationTimer { stops++; timer = nil; }
 - (void)startEmulationTimer { starts++; timer = self; }
+'''
+SESSION = r'''
+@end
+@interface TestSession : NSObject {
+@public
+  TestEmulator *real_emulator;
+  CFRunLoopRef emulator_run_loop;
+  BOOL stop_requested;
+}
+@end
+@implementation TestSession
+- (BOOL)isEmulatorRunning { return real_emulator != nil; }
 '''
 SUFFIX = r'''
 @end
@@ -65,13 +100,69 @@ int main(void) {
     /* A busy release keeps ownership and does not rearm the timer. */
     busy = 1; int previous_starts = starts; [e unpause];
     assert(e->isPaused == 1 && core_pauses == 1 && starts == previous_starts);
-    busy = 0; fail_resume = 1; [e unpause];
+    /* A live source lets the owner loop wait even with its timer stopped. */
+    NSPort *port = [NSMachPort port];
+    [[NSRunLoop currentRunLoop] addPort:port forMode:NSDefaultRunLoopMode];
+    [e serviceWorkerTurn]; assert(e->releasePending && !e->timer);
+    busy = 0; fail_resume = 1; [e serviceWorkerTurn];
     assert(!e->isPaused && !core_pauses && !host_owned && starts == previous_starts + 1);
     /* Spurious unpause is harmless and cannot release another owner. */
     core_pauses = 1; [e unpause]; assert(core_pauses == 1);
+    core_pauses = 0; fail_resume = media_error = 0;
+    [e pause]; busy = 1; [e unpause]; [e pause]; busy = 0;
+    assert(!e->releasePending && e->isPaused == 1 && core_pauses == 1);
+    [e unpause]; assert(!e->isPaused && !core_pauses);
+
+    sound_enabled = 1; outcome = FUSE_RUN_BUSY;
+    [e serviceWorkerTurn]; assert(turns == 1 && e->audioWaiting);
+    outcome = FUSE_RUN_COMPLETED;
+    [e serviceWorkerTurn]; assert(turns == 2 && !e->audioWaiting);
+    outcome = FUSE_RUN_PAUSED;
+    assert(![e runWorkerFrame:YES budget:0]); core_pauses = 1;
+    [e serviceWorkerTurn]; assert(turns == 3 && polls == 3);
+    core_pauses = 0; outcome = FUSE_RUN_INTERRUPTED; e->time = 0;
+    assert(![e runWorkerFrame:NO budget:100] && e->time > 0 && turns == 4);
+    outcome = FUSE_RUN_NEEDS_DECISION;
+    [e serviceWorkerTurn]; assert(e->decisionPending && !e->timer);
+    for(int i = 0; i < 10; i++) assert(![e runWorkerFrame:NO budget:10]);
+    assert(turns == 5 && polls == 5);
+    [e resolveMediaDecision:^BOOL{ return NO; }];
+    assert(e->decisionPending && !e->timer);
+    outcome = FUSE_RUN_COMPLETED;
+    TestSession *session = [TestSession new];
+    session->real_emulator = e;
+    CFRunLoopRef owner = CFRunLoopGetCurrent();
+    session->emulator_run_loop = owner;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+      [session submitMediaDecision:^BOOL{
+        assert(CFRunLoopGetCurrent() == owner);
+        return YES;
+      }];
+    });
+    [e serviceWorkerTurn]; assert(!e->decisionPending && e->timer && turns == 6);
+    [session release];
+    outcome = FUSE_RUN_DEBUGGER_STOPPED;
+    assert(![e runWorkerFrame:YES budget:0] && workerDebugger.stopped && !e->timer);
+    workerDebugger.stopped = 0;
+    fuse_run_result terminal[] = {FUSE_RUN_EXITING, FUSE_RUN_NOT_READY, FUSE_RUN_INVALID_ARGUMENT};
+    for(int i = 0; i < 3; i++) {
+      outcome = terminal[i]; fuse_exiting = 0; int before = turns;
+      assert(![e runWorkerFrame:YES budget:0] && fuse_exiting);
+      assert(![e runWorkerFrame:YES budget:0] && turns == before + 1);
+    }
+    assert(errors == 2);
+    fuse_exiting = 0; outcome = FUSE_RUN_NEEDS_DECISION;
+    assert(![e runWorkerFrame:YES budget:0]); int before = turns;
+    CFRunLoopPerformBlock(CFRunLoopGetCurrent(), kCFRunLoopDefaultMode, ^{
+      [e stop]; CFRunLoopStop(CFRunLoopGetCurrent());
+    });
+    [e serviceWorkerTurn];
+    [e resolveMediaDecision:^BOOL{ assert(0); return YES; }];
+    assert(fuse_exiting && turns == before && !core_pauses && !e->timer);
+    [port invalidate];
     [e release];
   }
-  puts("worker-pause: passed (host aggregation, fallback and nested ownership)");
+  puts("worker-pause: passed (nested ownership, deferred release, turns, decisions and shutdown)");
   return 0;
 }
 '''
@@ -79,7 +170,14 @@ int main(void) {
 
 def main():
   source = (ROOT / 'fusepb/models/Emulator.m').read_text()
-  harness = PREFIX + method(source, '-(void) pause\n') + '\n' + method(source, '-(void) unpause\n') + SUFFIX
+  header = (ROOT / 'fuse/fuse-host.h').read_text()
+  enum = header[header.index('typedef enum fuse_run_result'):header.index('} fuse_run_result;')] + '} fuse_run_result;\n'
+  signatures = ('-(void) pause\n', '-(void) unpause\n', '-(void) stop\n',
+                '-(void) resolveMediaDecision:', '-(BOOL) runWorkerFrame:',
+                '-(BOOL) audioTurnReady\n', '-(void) serviceWorkerTurn\n')
+  session = (ROOT / 'fusepb/models/EmulationSessionController.m').read_text()
+  harness = enum + PREFIX + '\n'.join(method(source, s) for s in signatures)
+  harness += SESSION + method(session, '-(void) submitMediaDecision:') + SUFFIX
   with tempfile.TemporaryDirectory(prefix='fuse-worker-pause-') as directory:
     path = pathlib.Path(directory) / 'test.m'
     binary = pathlib.Path(directory) / 'test'

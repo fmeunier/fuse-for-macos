@@ -124,6 +124,16 @@ overlay_item_state( ui_statusbar_state state )
   CFRunLoopWakeUp( emulator_run_loop );
 }
 
+-(void) submitMediaDecision:(BOOL (^)(void))reply
+{
+  if( !reply || ![self isEmulatorRunning] || stop_requested || !emulator_run_loop ) return;
+  CFRunLoopPerformBlock( emulator_run_loop, kCFRunLoopDefaultMode, ^{
+    [real_emulator resolveMediaDecision:reply];
+    CFRunLoopStop( CFRunLoopGetCurrent() );
+  });
+  CFRunLoopWakeUp( emulator_run_loop );
+}
+
 -(void) checkMediaChangedForClose
 {
   if( ![self isEmulatorRunning] || stop_requested || !emulator_run_loop )

@@ -155,24 +155,93 @@ static worker_debugger workerDebugger;
   }
 }
 
+-(void) resolveMediaDecision:(BOOL (^)(void))reply
+{
+  /* A reply may arrive before the next turn observes NEEDS_DECISION.
+     The host checks its ID; stale or chained replies must not resume us. */
+  if( fuse_exiting || machineFailure ) return;
+  if( !reply() || !decisionPending || fuse_exiting ) return;
+  decisionPending = NO;
+  time = CFAbsoluteTimeGetCurrent();
+  [self startEmulationTimer];
+}
+
 -(BOOL) runWorkerFrame:(BOOL)frame budget:(unsigned long)budget
 {
   worker_debugger_stop stop;
   fuse_run_result result;
 
-  if( workerDebugger.stopped || isPaused || fuse_exiting ) return NO;
+  if( workerDebugger.stopped || isPaused || decisionPending || fuse_exiting ||
+      fuse_emulation_paused ) return NO;
   /* Sample physical input once per host turn, independent of frame count. */
   ui_joystick_poll();
   result = worker_debugger_turn( &workerDebugger, frame, budget );
-  if( result == FUSE_RUN_COMPLETED ) return YES;
-  if( result == FUSE_RUN_DEBUGGER_STOPPED && !workerDebugger.stopped ) {
+  switch( result ) {
+  case FUSE_RUN_COMPLETED:
+    return YES;
+  case FUSE_RUN_PAUSED:
+    /* An independent core pause is not ours to release. The next tick
+       checks the pause count before polling input or entering Fuse. */
+    return NO;
+  case FUSE_RUN_INTERRUPTED:
+    /* Discard the old machine's remaining budget, not a frame to replay. */
+    time = CFAbsoluteTimeGetCurrent();
+    return NO;
+  case FUSE_RUN_BUSY:
+    /* Yield to the outer scheduler rather than spinning in fastload. */
+    return NO;
+  case FUSE_RUN_NEEDS_DECISION:
+    decisionPending = YES;
+    [self stopEmulationTimer];
+    return NO;
+  case FUSE_RUN_DEBUGGER_STOPPED:
     [self stopEmulationTimer];
     if( worker_debugger_park( &workerDebugger, &stop ) == FUSE_HOST_OPERATION_OK )
       [self publishDebuggerStop:&stop];
-    else
+    else {
+      fuse_exiting = 1;
       ui_error( UI_ERROR_ERROR, "Could not capture debugger state" );
+    }
+    return NO;
+  case FUSE_RUN_NOT_READY:
+  case FUSE_RUN_INVALID_ARGUMENT:
+    fuse_exiting = 1;
+    ui_error( UI_ERROR_ERROR, "Cannot continue emulation (run status %d)", result );
+    break;
+  case FUSE_RUN_EXITING:
+    fuse_exiting = 1;
+    break;
   }
+  [self stopEmulationTimer];
   return NO;
+}
+
+-(BOOL) audioTurnReady
+{
+  return !fuse_exiting && !isPaused && !decisionPending &&
+         !workerDebugger.stopped && sound_enabled;
+}
+
+-(void) serviceWorkerTurn
+{
+  /* Audio admission paces completed frames. A rejected turn or deferred
+     release needs a timed wait, even without a running emulation timer. */
+  NSDate *deadline = [NSDate distantFuture];
+  if( releasePending && !decisionPending ) {
+    deadline = [NSDate dateWithTimeIntervalSinceNow:timerInterval];
+  } else if( [self audioTurnReady] ) {
+    deadline = audioWaiting ? [NSDate dateWithTimeIntervalSinceNow:timerInterval]
+                            : [NSDate distantPast];
+  }
+  [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:deadline];
+
+  /* Only retry after returning from any nested host callback. */
+  if( fuse_exiting || machineFailure || decisionPending ) return;
+  if( releasePending ) [self unpause];
+  if( [self audioTurnReady] ) {
+    audioWaiting = ![self runWorkerFrame:YES budget:0];
+    time = CFAbsoluteTimeGetCurrent();
+  }
 }
 
 +(Emulator *) instance
@@ -220,29 +289,10 @@ static worker_debugger workerDebugger;
     });
   }
 
-  BOOL audioWaiting = NO;
   while( !fuse_exiting ) {
-    NSAutoreleasePool *iteration_pool = [[NSAutoreleasePool alloc] init];
-    BOOL audio_driven = !isPaused && !workerDebugger.stopped && sound_enabled;
-
-    /* Audio admission paces active playback. Service pending commands before
-       each complete frame, without waiting for the next timer tick. Paused
-       and silent execution retain the blocking run loop and timer path. */
-    NSDate *deadline = [NSDate distantFuture];
-    if( audio_driven ) {
-      /* A rejected or interrupted turn has no audio backpressure. */
-      deadline = audioWaiting ? [NSDate dateWithTimeIntervalSinceNow:timerInterval]
-                              : [NSDate distantPast];
+    @autoreleasepool {
+      [self serviceWorkerTurn];
     }
-    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:deadline];
-
-    /* Commands may have paused, stopped or reconfigured audio. Recheck after
-       servicing them; sound teardown and production stay on this thread. */
-    if( !fuse_exiting && !isPaused && !workerDebugger.stopped && sound_enabled ) {
-      audioWaiting = ![self runWorkerFrame:YES budget:0];
-      time = CFAbsoluteTimeGetCurrent();
-    }
-    [iteration_pool drain];
   }
 
   [self stopEmulationTimer];
@@ -276,7 +326,7 @@ static worker_debugger workerDebugger;
 
 -(void) stop
 {
-  if( !machineFailure ) [self pause];
+  if( !machineFailure && !decisionPending && !releasePending ) [self pause];
   fuse_exiting = 1;
 }
 
@@ -312,11 +362,11 @@ static worker_debugger workerDebugger;
   CFTimeInterval nowTime = CFAbsoluteTimeGetCurrent();
   CFTimeInterval deltaTime = nowTime - time;
   /* Audio-driven frames run in connectWithPorts:, not in timer callbacks. */
-  if( !fuse_exiting && !isPaused && !workerDebugger.stopped && !sound_enabled &&
+  time = nowTime;
+  if( !fuse_exiting && !isPaused && !decisionPending && !workerDebugger.stopped && !sound_enabled &&
       deltaTime > 0.0 && deltaTime <= 1.0 ) { /* skip pauses */
     [self updateEmulationForTimeDelta:deltaTime];
   }
-  time = nowTime;
 
   /* Timers don't make -runMode:beforeDate: return. Fastloading can re-enable
      sound inside this callback while the owner loop is still waiting until
@@ -330,7 +380,7 @@ static worker_debugger workerDebugger;
 /* given a delta time in seconds, update overall emulation state */
 -(void) updateEmulationForTimeDelta:(CFTimeInterval)deltaTime
 {
-  if( fuse_exiting || isPaused || workerDebugger.stopped || sound_enabled ) return;
+  if( fuse_exiting || isPaused || decisionPending || workerDebugger.stopped || sound_enabled ) return;
 
   /* If we're fastloading, keep running frames until we have used up 95% of
      the timer interval. */
@@ -435,6 +485,11 @@ static worker_debugger workerDebugger;
 {
   fuse_host_operation_result result;
 
+  /* A fresh request can take over the still-owned deferred release. */
+  if( releasePending ) {
+    releasePending = NO;
+    return;
+  }
   if( isPaused++ ) return;
 
   result = fuse_host_set_paused( 1 );
@@ -461,12 +516,21 @@ static worker_debugger workerDebugger;
 
   if( hostPauseOwned ) {
     result = fuse_host_set_paused( 0 );
-    if( result != FUSE_HOST_OPERATION_OK &&
-        result != FUSE_HOST_OPERATION_FAILED ) {
-      /* Keep our pause until the owner can release it between turns. */
+    if( result == FUSE_HOST_OPERATION_BUSY ) {
+      /* Retry outside the callback, even with the periodic timer stopped.
+         Only interrupt the initial wait; subsequent retries are paced. */
       isPaused = 1;
+      if( !releasePending ) CFRunLoopStop( CFRunLoopGetCurrent() );
+      releasePending = YES;
       return;
     }
+    releasePending = NO;
+    if( result != FUSE_HOST_OPERATION_OK && result != FUSE_HOST_OPERATION_FAILED ) {
+      fuse_exiting = 1;
+      CFRunLoopStop( CFRunLoopGetCurrent() );
+      return;
+    }
+    /* FAILED here means timing reset failed after releasing the pause. */
     hostPauseOwned = NO;
   } else {
     fuse_emulation_unpause();
@@ -912,7 +976,7 @@ cocoa_capture_machine_error( const char *message )
 
 -(void) startEmulationTimer
 {
-  if( timer == nil && !workerDebugger.stopped ) {
+  if( timer == nil && !isPaused && !decisionPending && !fuse_exiting && !workerDebugger.stopped ) {
     timer = [[NSTimer scheduledTimerWithTimeInterval: timerInterval
                       target:self selector:@selector(updateEmulation:)
                       userInfo:self repeats:true] retain];

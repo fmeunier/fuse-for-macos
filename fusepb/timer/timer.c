@@ -56,9 +56,6 @@ static double start_time;
 
 int timer_event;
 
-static void timer_frame( libspectrum_dword last_tstates, int event GCC_UNUSED,
-			 void *user_data GCC_UNUSED );
-
 int
 timer_estimate_speed( void )
 {
@@ -110,7 +107,9 @@ timer_init( void *context )
 {
   start_time = timer_get_time(); if( start_time < 0 ) return 1;
 
-  timer_event = event_register( timer_frame, "Timer" );
+  /* Machine reset still schedules this event. Cocoa paces turns outside
+     the event queue; dispatch needs no callback. */
+  timer_event = event_register( NULL, "Timer" );
 
   event_add( 0, timer_event );
 
@@ -157,11 +156,4 @@ int
 timer_fastloading_active( void )
 {
   return tape_is_playing() || phantom_typist_is_active();
-}
-
-static void
-timer_frame( libspectrum_dword last_tstates, int event GCC_UNUSED,
-	     void *user_data GCC_UNUSED )
-{
-  event_timer = 1;
 }
