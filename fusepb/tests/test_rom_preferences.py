@@ -54,6 +54,8 @@ def mapping_harness(generated):
     r"    settings_rom_path_value\( .*?\n.*? \) \);", generated)
   assert reads
   read_fields = set(re.findall(r"settings->(rom_\w+)", "\n".join(reads)))
+  assert len(fields) == 52
+  assert read_fields - set(fields) == {'rom_speccyboot', 'rom_ttx2000s'}
   assert set(fields) <= read_fields
   declarations = "\n".join("  char *" + name + ";" for name in sorted(read_fields))
   # The load path includes ROMs which have no row in this dialog.
@@ -108,7 +110,24 @@ int main(void) {
 ''' + initialisers + r'''
     settings_info settings = {0};
     NSMutableArray *rows = settings_set_rom_array(&settings);
-    assert([rows count] > 20);
+    assert([rows count] == 26);
+    NSArray *devices = @[@"beta128", @"didaktik80", @"disciple", @"interface1",
+                         @"multiface1", @"multiface128", @"multiface3", @"opus",
+                         @"plusd", @"uspeech", @"usource"];
+    for (NSUInteger i = 0; i < devices.count; i++) {
+      assert([rows[15 + i][@"special_type"] isEqual:devices[i]]);
+    }
+    // Legacy Speech rows without an identifier used two different mu characters.
+    for (NSString *name in @[@"Currah \u03bcSpeech", @"Currah \u00b5Speech"]) {
+      NSDictionary *legacy = @{@"display_name": name, @"rom0": @"speech.rom",
+                               @"rom1": @"chip.rom"};
+      settings_get_rom_array(&settings, @[legacy]);
+      assert(!strcmp(settings.rom_uspeech, "speech.rom"));
+      assert(!strcmp(settings.rom_sp0256, "chip.rom"));
+      free(settings.rom_uspeech);
+      free(settings.rom_sp0256);
+      settings.rom_uspeech = settings.rom_sp0256 = NULL;
+    }
     // Null core paths become editable blanks, then export to defaults.
     settings_get_rom_array(&settings, rows);
     for (int custom = 0; custom < 2; custom++) {

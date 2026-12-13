@@ -132,6 +132,7 @@
 		B61F465109121DF100C8096C /* FuseController.m in Sources */ = {isa = PBXBuildFile; fileRef = F5F876380399540D011FA3A4 /* FuseController.m */; };
 		B61F465209121DF100C8096C /* TapeBrowserController.m in Sources */ = {isa = PBXBuildFile; fileRef = F59B5590039FD8F901A804BA /* TapeBrowserController.m */; };
 		B61F465309121DF100C8096C /* utils.c in Sources */ = {isa = PBXBuildFile; fileRef = F536B56503A0C275011517A0 /* utils.c */; };
+		2B8FDACE199481AF01381766 /* SettingsCore.c in Sources */ = {isa = PBXBuildFile; fileRef = 2B8FDACE199481AF01381765 /* SettingsCore.c */; };
 		B61F465409121DF100C8096C /* settings.m in Sources */ = {isa = PBXBuildFile; fileRef = F54670EB03A3F3E70143EC2C /* settings.m */; };
 		B61F465509121DF100C8096C /* KeyboardController.m in Sources */ = {isa = PBXBuildFile; fileRef = F56B6A5F03A6273801CA65B5 /* KeyboardController.m */; };
 		B61F465609121DF100C8096C /* spec16.c in Sources */ = {isa = PBXBuildFile; fileRef = B6EEA76F03CEF1D500FE73F2 /* spec16.c */; };
@@ -944,6 +945,7 @@
 		B6FEA44F0444C3370013916D /* tc2068.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; path = tc2068.c; sourceTree = "<group>"; };
 		F536B56503A0C275011517A0 /* utils.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; name = utils.c; path = utils.c; sourceTree = "<group>"; };
 		F541FB5E03B0B33401FF8235 /* scaler.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = scaler.h; path = scaler.h; sourceTree = "<group>"; };
+		2B8FDACE199481AF01381765 /* SettingsCore.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SettingsCore.c; sourceTree = SOURCE_ROOT; };
 		F54670EB03A3F3E70143EC2C /* settings.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = settings.m; sourceTree = SOURCE_ROOT; };
 		F559854C0389212301A804BA /* 48.rom */ = {isa = PBXFileReference; lastKnownFileType = file; name = 48.rom; path = 48.rom; sourceTree = "<group>"; };
 		F559854D0389212301A804BA /* 128-0.rom */ = {isa = PBXFileReference; lastKnownFileType = file; name = "128-0.rom"; path = "128-0.rom"; sourceTree = "<group>"; };
@@ -1996,6 +1998,7 @@
 				F55985F60389231E01A804BA /* rzx.h */,
 				F55985F90389231E01A804BA /* screenshot.c */,
 				F55985FA0389231E01A804BA /* screenshot.h */,
+				2B8FDACE199481AF01381765 /* SettingsCore.c */,
 				F54670EB03A3F3E70143EC2C /* settings.m */,
 				F55986070389233901A804BA /* settings.h */,
 				B68C40C106749716009ED517 /* slt.c */,
@@ -2313,7 +2316,9 @@
 				"$(FUSE_UPSTREAM_ROOT)/settings.pl",
 				"$(SRCROOT)/settings-cocoa-header.pl",
 				"$(SRCROOT)/settings-cocoa.pl",
-				"$(SRCROOT)/settings-header.pl",
+				"$(SRCROOT)/settings-preferences.pl",
+				"$(SRCROOT)/settings-startup.pl",
+				"$(FUSE_UPSTREAM_ROOT)/settings-header.pl",
 				"$(FUSE_PERL_ROOT)/cpp-perl.pl",
 				"$(FUSE_PERL_ROOT)/Fuse.pm",
 				"$(FUSE_PERL_ROOT)/Fuse/Dialog.pm",
@@ -2332,6 +2337,7 @@
 			outputPaths = (
 				"$(SRCROOT)/settings.h",
 				"$(SRCROOT)/settings.m",
+				"$(SRCROOT)/settings_core.inc",
 				"$(SRCROOT)/settings_cocoa.h",
 				"$(SRCROOT)/options.h",
 				"$(SRCROOT)/options.m",
@@ -2801,6 +2807,7 @@
 				B61F465209121DF100C8096C /* TapeBrowserController.m in Sources */,
 				B61F465309121DF100C8096C /* utils.c in Sources */,
 				C8F060013A00000000000001 /* utils_string.c in Sources */,
+				2B8FDACE199481AF01381766 /* SettingsCore.c in Sources */,
 				B61F465409121DF100C8096C /* settings.m in Sources */,
 				B6D0E1091CFD54B800202683 /* svg.c in Sources */,
 				B61F465509121DF100C8096C /* KeyboardController.m in Sources */,

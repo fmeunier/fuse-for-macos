@@ -1,6 +1,6 @@
 #!/usr/bin/perl -w
 
-# settings-cocoa-header.pl: generate settings-cocoa.h from settings.dat
+# Generate settings_cocoa.h or the ROM editor bindings from settings.dat.
 # Copyright (c) 2002-2003 Philip Kendall, Fredrick Meunier
 
 # $Id$
@@ -29,31 +29,28 @@ use lib 'perl';
 
 use Fuse;
 
-my %options;
-
-while(<>) {
-
-    next if /^\s*$/;
-    next if /^\s*#/;
-
-    chomp;
-
-    my( $name, $type, $default, $short, $commandline, $configfile ) =
-	split /\s*,\s*/;
-
-    if( not defined $commandline ) {
-	$commandline = $name;
-	$commandline =~ s/_/-/g;
-    }
-
-    if( not defined $configfile ) {
-	$configfile = $commandline;
-	$configfile =~ s/-//g;
-    }
-
-    $options{$name} = { type => $type, default => $default, short => $short,
-			commandline => $commandline,
-			configfile => $configfile };
+my $bindings = @ARGV && $ARGV[0] eq '--bindings';
+shift if $bindings;
+my ( %options, %machine_roms );
+while( <> ) {
+  next unless /^rom_/;
+  chomp;
+  my ( $name, $type, $default, $convert, $short, $option, $key ) = split /\s*,\s*/;
+  die "Invalid ROM field: $name\n" if $type ne 'string' || exists $options{$name};
+  $option ||= $name =~ s/_/-/gr;
+  $key ||= $option =~ s/-//gr;
+  $options{$name} = { default => $default, configfile => $key };
+  if( $name =~ /^rom_(.*)_(\d+)$/ ) {
+    $machine_roms{$1}[$2] = $name;
+  }
+}
+for my $machine ( keys %machine_roms ) {
+  my $slots = $machine_roms{$machine};
+  die "Unsupported ROM layout: $machine\n" if @$slots > 4 || grep { !defined } @$slots;
+}
+if( $bindings ) {
+  emit_bindings();
+  exit 0;
 }
 
 print Fuse::GPL( 'settings_cocoa.h: Handling configuration settings',
@@ -70,11 +67,7 @@ print << 'CODE';
 
 #include "settings.h"
 
-/* The legacy generator still allocates this record unconditionally.
-   Remove it with that generator; it owns no native preference objects. */
-struct settings_cocoa {
-  unsigned char reserved;
-};
+int read_config_file( settings_info *settings );
 
 /* Main thread only, before loading the application bindings. */
 void cocoa_register_defaults( void );
@@ -97,12 +90,6 @@ cocoa_startup_rom_candidates( NSString *machine_id, NSUserDefaults *defaults )
 {
 CODE
 
-my %machine_roms;
-foreach my $name ( sort keys %options ) {
-  if( $name =~ /^rom_(.*)_\d$/ ) {
-    push @{ $machine_roms{$1} }, $name;
-  }
-}
 foreach my $machine ( sort keys %machine_roms ) {
   print "  if( [machine_id isEqualToString:\@\"$machine\"] ) return \@[\n";
   foreach my $name ( @{ $machine_roms{$machine} } ) {
@@ -118,3 +105,133 @@ print << 'CODE';
 
 #endif                          /* #ifndef FUSE_SETTINGS_COCOA_H */
 CODE
+
+# Keep the peripheral editor order independent of the core ROM table. Each
+# row supplies the same ordered fields for display and for export.
+sub emit_bindings {
+  my @peripherals = (
+    [ 'beta128', 'Beta 128' ],
+    [ 'didaktik80', 'Didaktik 80' ],
+    [ 'disciple', 'DISCiPLE' ],
+    [ 'interface1', 'Sinclair Interface 1' ],
+    [ 'multiface1', 'Multiface One' ],
+    [ 'multiface128', 'Multiface 128' ],
+    [ 'multiface3', 'Multiface 3' ],
+    [ 'opus', 'Opus Discovery' ],
+    [ 'plusd', '+D' ],
+    [ 'uspeech', 'Currah \u03bcSpeech', 'rom_sp0256' ],
+    [ 'usource', 'Currah \u03bcSource' ],
+  );
+  print <<'CODE';
+/* Comparison function to sort the machineroms array */
+NSInteger
+machineroms_compare( id dict1, id dict2, void *context )
+{
+  int first = machine_get_index( [[dict1 objectForKey:@"machine"] machineType] );
+  int second = machine_get_index( [[dict2 objectForKey:@"machine"] machineType] );
+  if( first < second ) return NSOrderedAscending;
+  if( first > second ) return NSOrderedDescending;
+  return NSOrderedSame;
+}
+
+static NSString *
+settings_rom_path_string( const char *path )
+{
+  return path ? @(path) : @"";
+}
+
+NSMutableArray*
+settings_set_rom_array( settings_info *settings )
+{
+  NSMutableArray *machineroms = [NSMutableArray arrayWithCapacity:machine_count];
+  NSMutableDictionary *roms;
+  Machine *machine;
+
+CODE
+  for my $id ( sort keys %machine_roms ) {
+    print <<"CODE";
+  machine = [Machine machineForType:machine_get_type("$id")];
+  roms = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+    machine, \@"machine",
+    [machine machineName], \@"display_name",
+CODE
+    emit_slots( $machine_roms{$id} );
+  }
+  print "  [machineroms sortUsingFunction:machineroms_compare context:nil];\n\n";
+  for my $row ( @peripherals ) {
+    my ( $id, $label, @extra ) = @$row;
+    print <<"CODE";
+  roms = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+    \@"$label", \@"display_name",
+    \@"$id", \@"special_type",
+CODE
+    emit_slots( [ "rom_$id", @extra ] );
+  }
+  print <<'CODE';
+  return machineroms;
+}
+
+void
+settings_get_rom_array( settings_info *settings, NSArray *machineroms )
+{
+  for( NSDictionary *row in machineroms ) {
+    /* Normalise the exported copy, not the values displayed by the editor. */
+    NSMutableDictionary *roms = [[row mutableCopy] autorelease];
+    for( int i = 0; i < 4; i++ ) {
+      NSString *key = [NSString stringWithFormat:@"rom%d", i];
+      NSString *value = [roms objectForKey:key];
+      NSString *fallback = [roms objectForKey:[@"default_" stringByAppendingString:key]];
+      if( value && ![value length] && fallback ) [roms setObject:fallback forKey:key];
+    }
+    NSString *special_type = [roms objectForKey:@"special_type"];
+    NSString *display_name = [roms objectForKey:@"display_name"];
+CODE
+  for my $row ( @peripherals ) {
+    my ( $id, $label, @extra ) = @$row;
+    if( $id eq 'uspeech' ) {
+      # Older rows identified this device by name, using either mu character.
+      print <<'CODE';
+    if( [special_type isEqualToString:@"uspeech"] ||
+        [display_name isEqualToString:@"Currah \u03bcSpeech"] ||
+        [display_name isEqualToString:@"Currah \u00b5Speech"] ) {
+CODE
+    } else {
+      print "    if( [special_type isEqualToString:\@\"$id\"] ) {\n";
+    }
+    export_slots( [ "rom_$id", @extra ] );
+    print "      continue;\n    }\n";
+  }
+  print <<'CODE';
+    Machine *machine = [roms objectForKey:@"machine"];
+    if( !machine ) continue;
+    int machineType = [machine machineType];
+CODE
+  for my $id ( sort keys %machine_roms ) {
+    print "    if( machineType == machine_get_type( \"$id\" ) ) {\n";
+    export_slots( $machine_roms{$id} );
+    print "      continue;\n    }\n";
+  }
+  print "  }\n}\n\n";
+}
+
+sub emit_slots {
+  my ( $slots ) = @_;
+  for my $i ( 0 .. $#$slots ) {
+    my $field = $slots->[$i];
+    die "Missing ROM field: $field\n" unless exists $options{$field};
+    print <<"CODE";
+    settings_rom_path_string( settings->$field ), \@"rom$i",
+    \@(settings_default.$field), \@"default_rom$i",
+CODE
+  }
+  print "    NULL];\n  [machineroms addObject:roms];\n\n";
+}
+
+sub export_slots {
+  my ( $slots ) = @_;
+  for my $i ( 0 .. $#$slots ) {
+    print <<"CODE";
+      settings_set_string( &settings->$slots->[$i], [[roms objectForKey:\@"rom$i"] UTF8String] );
+CODE
+  }
+}

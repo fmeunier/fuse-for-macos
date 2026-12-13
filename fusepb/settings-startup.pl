@@ -1,0 +1,96 @@
+#!/usr/bin/perl
+# Cocoa legacy startup policy, derived from Fuse settings.pl.
+# Copyright 2002 Philip Kendall, Fredrick Meunier
+# SPDX-License-Identifier: GPL-2.0-or-later
+use strict;
+use warnings;
+
+# Keep the existing macOS launch overrides for native tests and legacy startup.
+# Use the schema for both the getopt table and the destination of each value.
+# Do not pull in the legacy filesystem codec or its configuration search path.
+my %fields;
+while( <> ) {
+  next if /^\s*(?:#|$)/;
+  chomp;
+  my ( $name, $type, $default, $convert, $short, $option ) = split /\s*,\s*/;
+  next if $name eq 'recent_snapshots';
+  $option ||= $name =~ s/_/-/gr;
+  $fields{$name} = [ $type, $short, $option ];
+}
+
+print <<'CODE';
+#include "config.h"
+#include <getopt.h>
+#include <stdlib.h>
+
+#import <Cocoa/Cocoa.h>
+#import "CAMachines.h"
+
+#include "machine.h"
+#include "options.h"
+#include "settings_cocoa.h"
+
+/* Native preferences precede explicit launch overrides. The first remaining
+   argument belongs to legacy media handling, not the preference store. */
+int
+settings_init( int *first_arg, int argc, char **argv )
+{
+  settings_info *settings = &settings_current;
+  int error, option;
+  struct option long_options[] = {
+CODE
+my $next = 256;
+my @cases;
+for my $name ( sort keys %fields ) {
+  my ( $type, $short, $option ) = @{$fields{$name}};
+  if( $type eq 'boolean' ) {
+    print <<"CODE";
+    {    "$option", 0, &(settings->$name), 1 },
+    { "no-$option", 0, &(settings->$name), 0 },
+CODE
+    next;
+  }
+  $short ||= $next++;
+  next if $type eq 'null';
+  die "Unsupported launch field: $name\n" unless $type eq 'string' || $type eq 'numeric';
+  print "    { \"$option\", 1, NULL, $short },\n";
+  my $assign = $type eq 'string' ? "settings_set_string( &settings->$name, optarg )"
+                                 : "settings->$name = atoi( optarg )";
+  push @cases, "    case $short: $assign; break;\n";
+}
+print <<'CODE';
+    { "help", 0, NULL, 'h' },
+    { "version", 0, NULL, 'V' },
+    { 0, 0, 0, 0 }
+  };
+
+  settings_init_defaults();
+  error = read_config_file( settings );
+  if( error ) return error;
+
+  while( ( option = getopt_long( argc, argv, "d:hm:o:p:f:r:s:t:v:g:j:V",
+                                 long_options, NULL ) ) != -1 ) {
+    switch( option ) {
+    case 0: break;
+CODE
+print @cases;
+print <<'CODE';
+    case 'h': settings->show_help = 1; break;
+    case 'V': settings->show_version = 1; break;
+    case ':':
+    case '?': break;
+    }
+  }
+  *first_arg = optind;
+  return 0;
+}
+
+void
+settings_end( int save )
+{
+  if( save && settings_current_is_owned() && settings_current.autosave_settings )
+    settings_write_config( &settings_current );
+  settings_dispose_current();
+}
+
+CODE

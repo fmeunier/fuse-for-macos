@@ -17,24 +17,32 @@ def main():
   parser.add_argument('--require-isolation', action='store_true',
                       help='Accepted for compatibility; isolation is always required.')
   parser.parse_args()
-  objects = [OBJECTS / name for name in ('settings.o', 'options.o', 'utils_string.o')]
+  objects = [OBJECTS / name for name in ('settings.o', 'SettingsCore.o', 'options.o', 'utils_string.o')]
   inputs = [PB / name for name in ('Makefile', 'settings.h', 'settings_cocoa.h', 'settings.m',
-                                   'settings-header.pl', 'settings-cocoa-header.pl', 'settings-cocoa.pl')]
-  inputs += [PB.parent / 'fuse' / name for name in ('settings.dat', 'settings.pl', 'ui/options.dat')]
-  if (not all(p.exists() for p in objects + inputs) or
+                                   'settings-cocoa-header.pl', 'settings-cocoa.pl',
+                                   'settings-preferences.pl', 'settings-startup.pl')]
+  core_inputs = [PB / name for name in ('SettingsCore.c', 'settings_core.inc', 'settings.h')]
+  core_inputs += [PB.parent / 'fuse' / name for name in ('settings.pl', 'ui/options.dat')]
+  inputs += [PB.parent / 'fuse' / name for name in ('settings.dat', 'settings-header.pl')]
+  if (not all(p.exists() for p in objects + inputs + core_inputs) or
+      any(p.stat().st_mtime_ns > objects[1].stat().st_mtime_ns for p in core_inputs) or
       any(p.stat().st_mtime_ns > objects[0].stat().st_mtime_ns for p in inputs)):
     raise SystemExit('Missing or stale Cocoa settings build. Run make fuse first.')
+  with tempfile.TemporaryDirectory(prefix='fuse-settings-') as directory:
+    return run_boundary(Path(directory), objects)
+
+
+def run_boundary(directory, objects):
   libraries = [DEPS / f'{name}-prefix/lib/{name}.a' for name in
                ('libspectrum', 'libgcrypt', 'libgpg-error')]
-  with tempfile.TemporaryDirectory(prefix='fuse-settings-') as directory:
-    binary = Path(directory) / 'settings-boundary'
-    subprocess.run(['xcrun', 'clang', '-Wall', '-Werror', '-Wl,-dead_strip',
-                    '-I', PB, Path(__file__).with_name('settings_boundary.m'),
-                    *objects, *libraries, '-liconv', '-lz', '-lbz2',
-                    '-framework', 'Cocoa', '-o', binary], check=True)
-    result = subprocess.run([binary], cwd=directory, timeout=20,
-                            env=dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory))
-    return result.returncode
+  binary = directory / 'settings-boundary'
+  subprocess.run(['xcrun', 'clang', '-Wall', '-Werror', '-Wl,-dead_strip',
+                  '-I', PB, Path(__file__).with_name('settings_boundary.m'),
+                  *objects, *libraries, '-liconv', '-lz', '-lbz2',
+                  '-framework', 'Cocoa', '-o', binary], check=True)
+  result = subprocess.run([binary], cwd=directory, timeout=20,
+                          env=dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory))
+  return result.returncode
 
 
 if __name__ == '__main__':

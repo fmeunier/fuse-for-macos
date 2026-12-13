@@ -7,6 +7,8 @@
    (at your option) any later version.
 */
 
+#include <config.h>
+
 #import "DisplayHostView.h"
 #import "MetalDisplayView.h"
 #import "EmulationSessionController.h"
