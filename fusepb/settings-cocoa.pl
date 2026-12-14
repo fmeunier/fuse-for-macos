@@ -14,7 +14,7 @@ sub generate {
 my ( $mode, $data, $options ) = @ARGV;
 if( $mode eq '--native' ) {
   generate( "$Bin/settings-startup.pl", $data );
-  generate( "$Bin/settings-preferences.pl", $data );
+  generate( "$Bin/settings-preferences.pl", $data, $options || 'ui/options.dat' );
   generate( "$Bin/settings-cocoa-header.pl", '--bindings', $data );
   exit 0;
 }

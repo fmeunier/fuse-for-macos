@@ -39,9 +39,12 @@ def build(folder):
   return app / 'Contents/MacOS/Fuse'
 
 
-def exercise(executable, sound, home, early_break=False):
+def exercise(executable, sound, home, early_break=False, settings_failure=False):
   home.mkdir()
   env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+  env.pop('FUSE_TEST_SETTINGS_FAILURE', None)
+  if settings_failure:
+    env['FUSE_TEST_SETTINGS_FAILURE'] = '1'
   if sound:
     env['FUSE_TEST_AUDIO'] = '1'
   else:
@@ -61,6 +64,8 @@ def exercise(executable, sound, home, early_break=False):
       log.seek(0)
       output = log.read()
       print(output, flush=True)
+  if settings_failure and 'execution: terminal Settings failure passed' not in output:
+    raise RuntimeError('Missing terminal Settings failure report')
   if 'execution: stopped quit passed' not in output:
     raise RuntimeError('Worker execution probe did not complete')
 
@@ -75,6 +80,13 @@ def main():
       for sound in (False, True):
         exercise(executable, sound, folder / ('audio' if sound else 'silent'))
       exercise(executable, False, folder / 'early-break', early_break=True)
+      # The legacy ROM loader can fall back to the bundled default. Remove
+      # that fallback only in the verified temporary probe, on its last run.
+      rom = executable.parents[1] / 'Resources' / '128-0.rom'
+      if not rom.resolve().is_relative_to(folder.resolve()):
+        raise RuntimeError('Refusing to remove a ROM outside the test build')
+      rom.unlink()
+      exercise(executable, False, folder / 'settings-failure', settings_failure=True)
     finally:
       if domain.startswith('org.fuse-emulator.worker-test-'):
         subprocess.run(['defaults', 'delete', domain], check=False, stderr=subprocess.DEVNULL)

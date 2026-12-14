@@ -22,6 +22,7 @@ print <<'CODE';
 #include "config.h"
 #include <getopt.h>
 #include <stdlib.h>
+#include <string.h>
 
 #import <Cocoa/Cocoa.h>
 #import "CAMachines.h"

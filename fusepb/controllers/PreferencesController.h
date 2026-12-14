@@ -27,6 +27,7 @@
 
 @class JoystickConfigurationController;
 @class PreferencesRootContainerView;
+@class SettingsDraft;
 
 @interface PreferencesController : NSWindowController <NSToolbarDelegate>
 {
@@ -36,6 +37,7 @@
 
   JoystickConfigurationController *joystickConfigurationController;
 
+  SettingsDraft *draft;
   NSMutableArray *machineRoms;
   BOOL machineSelectionFailed;
 }

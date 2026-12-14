@@ -44,26 +44,29 @@ final class PreferencesRootContainerView: NSView {
   private var peripheralsHostingView: NSHostingView<AnyView>?
   private var measuredPaneHeights: [PreferencesPaneIdentifier: CGFloat] = [:]
 
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    installHostingView()
-  }
-
-  required init?(coder: NSCoder) {
-    super.init(coder: coder)
-    installHostingView()
-  }
+  private var draftStore: UserDefaults?
 
   override var fittingSize: NSSize {
     activeHostingView?.fittingSize ?? super.fittingSize
   }
 
-  @objc(configureWithController:machineRomsController:)
-  func configure(controller: NSObject?, machineRomsController: NSArrayController?) {
+  @objc(configureWithController:machineRomsController:draftStore:)
+  func configure(controller: NSObject, machineRomsController: NSArrayController?, draftStore: UserDefaults) {
+    self.draftStore = draftStore
     self.controller = controller
     self.machineRomsController = machineRomsController
     romModel.configure(machineRomsController: machineRomsController)
+    installHostingView()
     updateRootView()
+  }
+
+  func endEditingSession() {
+    controller = nil
+    hostingView?.removeFromSuperview()
+    peripheralsHostingView?.removeFromSuperview()
+    hostingView = nil
+    peripheralsHostingView = nil
+    draftStore = nil
   }
 
   @objc(schedulePeripheralsWarmup)
@@ -98,7 +101,7 @@ final class PreferencesRootContainerView: NSView {
   }
 
   private func warmPeripheralsHostingView() {
-    guard peripheralsHostingView == nil else { return }
+    guard draftStore != nil, peripheralsHostingView == nil else { return }
 
     let hostingView = NSHostingView(rootView: makePeripheralsRootView())
     hostingView.frame = bounds
@@ -126,6 +129,7 @@ final class PreferencesRootContainerView: NSView {
   }
 
   private func makeRootView(for pane: PreferencesPaneIdentifier) -> AnyView {
+    guard let draftStore else { return AnyView(EmptyView()) }
     let paneView: AnyView
 
     switch pane {
@@ -161,6 +165,7 @@ final class PreferencesRootContainerView: NSView {
 
     return AnyView(
       paneView
+        .defaultAppStorage(draftStore)
         .onPreferenceChange(PreferencesPaneHeightKey.self) { [weak self] height in
           self?.updateMeasuredHeight(height, for: pane)
         }

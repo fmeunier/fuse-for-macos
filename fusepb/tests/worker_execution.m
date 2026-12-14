@@ -8,6 +8,17 @@
 extern unsigned int spectrum_get_frame_count( void );
 
 @interface PreferencesController : NSWindowController
+- (void)selectPrefPanel:(NSToolbarItem *)item;
+@end
+@interface JoystickConfigurationContainerView : NSView
+- (NSDictionary *)defaultsValues;
+- (void)configureForTargetNumber:(NSNumber *)target xAxis:(NSNumber *)x yAxis:(NSNumber *)y
+                     fireValues:(NSArray *)buttons;
+@end
+@interface JoystickConfigurationController : NSWindowController
+- (void)showWindow:(id)sender draftStore:(NSUserDefaults *)store;
+- (void)apply:(id)sender;
+- (void)cancel:(id)sender;
 @end
 @interface EmulationSessionController : NSObject
 + (instancetype)instance;
@@ -26,7 +37,8 @@ static BOOL (*runTurn)(id, SEL, BOOL, unsigned long);
 static unsigned int phase;
 static BOOL audio;
 static BOOL quitting;
-static BOOL earlyBreak;
+static BOOL earlyBreak, failureProbe;
+static int failureStage, failureAlerts;
 
 static NSWindow *
 emulator_window( void )
@@ -37,15 +49,202 @@ emulator_window( void )
 }
 
 static void
-select_machine( NSString *name )
+check_joystick_draft( NSUserDefaults *store )
+{
+  JoystickConfigurationController *panel = [[JoystickConfigurationController alloc] init];
+  NSButton *sender = [NSButton new];
+  sender.tag = 2;
+  NSUserDefaults *shared = [NSUserDefaults standardUserDefaults];
+  NSInteger original = [shared integerForKey:@"joy2x"];
+  NSInteger initial = [store integerForKey:@"joy2x"];
+  NSInteger changed = initial == 0 ? 1 : 0;
+  for( int pass = 0; pass < 2; pass++ ) {
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.15 repeats:NO block:^(NSTimer *timer) {
+      JoystickConfigurationContainerView *editor = [panel valueForKey:@"containerView"];
+      NSDictionary *values = [editor defaultsValues];
+      assert( [values[@"joy2x"] integerValue] == ( pass ? changed : initial ) );
+      NSMutableArray *buttons = [NSMutableArray array];
+      for( int i = 1; i <= 15; i++ )
+        [buttons addObject:values[[NSString stringWithFormat:@"joystick2fire%d", i]]];
+      [editor configureForTargetNumber:@2 xAxis:@(pass ? initial : changed)
+                                 yAxis:values[@"joy2y"] fireValues:buttons];
+      if( pass ) [panel cancel:nil];
+      else [panel apply:nil];
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
+    [panel showWindow:sender draftStore:store];
+    assert( [store integerForKey:@"joy2x"] == changed );
+    assert( [shared integerForKey:@"joy2x"] == original );
+  }
+  [store setInteger:initial forKey:@"joy2x"];
+  fprintf( stderr, "execution: nested joystick draft Apply and Cancel passed\n" );
+}
+
+/* Run last: an approved switch to a missing ROM consumes the engine. */
+static NSModalResponse
+answer_failure_alert( NSAlert *alert, SEL selector )
+{
+  assert( [NSThread isMainThread] && !NSApp.modalWindow );
+  fprintf( stderr, "execution: failure alert %d: %s %s\n", failureStage,
+           alert.messageText.UTF8String, alert.informativeText.UTF8String );
+  failureAlerts++;
+  if( failureStage == 1 ) {
+    assert( failureAlerts == 1 && [alert.messageText containsString:@"printer output"] );
+    assert( [alert.informativeText containsString:@"text printout disabled"] );
+  } else {
+    assert( failureStage == 3 && failureAlerts == 2 );
+    assert( [alert.informativeText containsString:@"will quit"] );
+    assert( [alert.informativeText containsString:@"missing-test.rom"] ||
+            [alert.informativeText containsString:@"128-0.rom"] );
+    assert( [alert.buttons.firstObject.title isEqual:@"Quit"] );
+    quitting = YES;
+    fprintf( stderr, "execution: terminal Settings failure passed\n" );
+  }
+  return NSAlertFirstButtonReturn;
+}
+
+static void
+check_settings_failures( void )
 {
   PreferencesController *prefs = [[PreferencesController alloc] init];
+  NSUserDefaults *shared = NSUserDefaults.standardUserDefaults;
+  NSString *machine = [shared stringForKey:@"machine"];
+  NSString *missing = [NSFileManager.defaultManager.currentDirectoryPath
+    stringByAppendingPathComponent:@"missing-test.rom"];
+  NSString *badOutput = [missing stringByAppendingPathComponent:@"printer.txt"];
+  assert( ![NSFileManager.defaultManager fileExistsAtPath:missing] );
+  method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ),
+                            (IMP)answer_failure_alert );
+  for( int stage = 0; stage <= 3; stage++ ) {
+    failureStage = stage;
+    NSTimer *close = [NSTimer timerWithTimeInterval:0.2 repeats:NO block:^(NSTimer *timer) {
+      NSUserDefaults *store = [prefs valueForKeyPath:@"draft.store"];
+      NSArray *rows = [prefs valueForKey:@"machineRoms"];
+      NSMutableDictionary *row = nil;
+      for( NSMutableDictionary *entry in rows ) {
+        if( [entry[@"default_rom0"] isEqual:@"128-0.rom"] ) row = entry;
+      }
+      assert( row );
+      if( !stage ) {
+        row[@"rom0"] = missing;
+      } else {
+        assert( [row[@"rom0"] isEqual:missing] );
+        if( stage == 1 ) {
+          [store setObject:badOutput forKey:@"textfile"];
+          [store setInteger:113 forKey:@"speed"];
+        } else if( stage == 2 ) {
+          assert( [[store stringForKey:@"textfile"] isEqual:badOutput] );
+          assert( [store integerForKey:@"speed"] == 113 );
+          [store setObject:@"" forKey:@"textfile"];
+        } else {
+          assert( ![store stringForKey:@"textfile"].length );
+          [store setObject:@"128" forKey:@"machine"];
+          [store setInteger:147 forKey:@"speed"];
+        }
+      }
+      [prefs.window performClose:nil];
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:close forMode:NSModalPanelRunLoopMode];
+    [prefs showWindow:nil];
+    assert( [[shared stringForKey:@"machine"] isEqual:machine] );
+    assert( [[shared stringForKey:@"rom1280"] isEqual:missing] );
+    if( stage ) assert( [shared integerForKey:@"speed"] == 113 );
+    if( stage == 1 ) assert( [[shared stringForKey:@"textfile"] isEqual:badOutput] );
+    if( stage == 2 ) fprintf( stderr, "execution: ROM-only and printer readback passed\n" );
+  }
+}
+
+static BOOL approveChange;
+static int questions;
+
+static NSModalResponse
+answer_settings_alert( NSAlert *alert, SEL selector )
+{
+  fprintf( stderr, "execution: Settings alert: %s %s\n", alert.messageText.UTF8String,
+           alert.informativeText.UTF8String );
+  assert( [NSThread isMainThread] && !NSApp.modalWindow );
+  assert( [alert.messageText isEqual:@"Reset the Spectrum?"] );
+  assert( [alert.buttons.firstObject.title isEqual:@"Cancel"] );
+  questions++;
+  return approveChange ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn;
+}
+
+static void
+select_machine( NSString *name )
+{
+  static PreferencesController *prefs;
+  if( !prefs ) prefs = [[PreferencesController alloc] init];
+  NSUserDefaults *shared = NSUserDefaults.standardUserDefaults;
+  Method alert = class_getInstanceMethod( NSAlert.class, @selector(runModal) );
+  IMP originalAlert = method_setImplementation( alert, (IMP)answer_settings_alert );
+  questions = 0;
+  if( phase == 1 ) {
+    approveChange = NO;
+    NSString *original = [shared stringForKey:@"machine"];
+    NSInteger speed = [shared integerForKey:@"speed"];
+    BOOL bilinear = [shared boolForKey:@"bilinear"];
+    NSTimer *cancel = [NSTimer timerWithTimeInterval:0.2 repeats:NO block:^(NSTimer *timer) {
+      NSUserDefaults *store = [prefs valueForKeyPath:@"draft.store"];
+      assert( ![store boolForKey:@"confirmactions"] );
+      [store setBool:YES forKey:@"confirmactions"];
+      [store setBool:YES forKey:@"divmmc"];
+      [store setInteger:137 forKey:@"speed"];
+      [store setBool:!bilinear forKey:@"bilinear"];
+      [prefs.window performClose:nil];
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:cancel forMode:NSModalPanelRunLoopMode];
+    [prefs showWindow:nil];
+    assert( questions == 1 && [[shared stringForKey:@"machine"] isEqual:original] );
+    assert( [shared integerForKey:@"speed"] == speed && [shared boolForKey:@"bilinear"] == bilinear );
+    fprintf( stderr, "execution: cancelled peripheral and mixed settings passed\n" );
+
+    /* Enable with confirmation, disable with confirmation, then repeat
+       without it. Change the policy in the same draft as the device. */
+    approveChange = YES;
+    for( int pass = 1; pass <= 4; pass++ ) {
+      NSTimer *reset = [NSTimer timerWithTimeInterval:0.15 repeats:NO block:^(NSTimer *timer) {
+        NSUserDefaults *store = [prefs valueForKeyPath:@"draft.store"];
+        assert( [store boolForKey:@"divmmc"] == (pass % 2 == 0) );
+        assert( [store boolForKey:@"confirmactions"] == (pass == 2 || pass == 3) );
+        assert( [[store stringForKey:@"machine"] isEqual:original] );
+        assert( [store integerForKey:@"speed"] == speed && [store boolForKey:@"bilinear"] == bilinear );
+        [store setBool:pass <= 2 forKey:@"confirmactions"];
+        [store setBool:pass % 2 != 0 forKey:@"divmmc"];
+        [prefs.window performClose:nil];
+      }];
+      [[NSRunLoop currentRunLoop] addTimer:reset forMode:NSModalPanelRunLoopMode];
+      [prefs showWindow:nil];
+      assert( questions == (pass == 1 ? 2 : 3) );
+      assert( [shared boolForKey:@"divmmc"] == (pass % 2 != 0) );
+      assert( [shared boolForKey:@"confirmactions"] == (pass <= 2) );
+    }
+    questions = 0;
+    fprintf( stderr, "execution: peripheral reset cancel, approval and automatic reset passed\n" );
+  }
+  NSTimer *video = [NSTimer timerWithTimeInterval:0.1 repeats:NO block:^(NSTimer *timer) {
+    NSUserDefaults *store = [prefs valueForKeyPath:@"draft.store"];
+    [store setObject:@"paltv" forKey:@"graphicsfilter"];
+    /* The Video pane repairs this obsolete filter on appearance. */
+    [prefs selectPrefPanel:prefs.window.toolbar.items[7]];
+  }];
+  [[NSRunLoop currentRunLoop] addTimer:video forMode:NSModalPanelRunLoopMode];
   NSTimer *close = [NSTimer timerWithTimeInterval:0.3 repeats:NO block:^(NSTimer *timer) {
-    [[NSUserDefaults standardUserDefaults] setObject:name forKey:@"machine"];
+    NSString *original = [shared stringForKey:@"machine"];
+    NSUserDefaults *store = [prefs valueForKeyPath:@"draft.store"];
+    assert( store && store != shared );
+    assert( [[store stringForKey:@"graphicsfilter"] isEqual:@"normal"] );
+    [prefs selectPrefPanel:nil];
+    if( phase == 1 ) check_joystick_draft( store );
+    [store setObject:name forKey:@"machine"];
+    assert( [[shared stringForKey:@"machine"] isEqual:original] );
     [prefs.window performClose:nil];
   }];
   [[NSRunLoop currentRunLoop] addTimer:close forMode:NSModalPanelRunLoopMode];
   [prefs showWindow:nil];
+  method_setImplementation( alert, originalAlert );
+  assert( questions == 0 );
+  assert( ![prefs valueForKey:@"draft"] );
+  assert( [[[NSUserDefaults standardUserDefaults] stringForKey:@"machine"] isEqual:name] );
 }
 
 static BOOL
@@ -77,6 +276,11 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
              turns, frame ? "frame" : "budget", frames );
     if( frame ) assert( turns == frames );
     else assert( turns > frames );
+    if( failureProbe ) {
+      phase = 4;
+      check_settings_failures();
+      return;
+    }
     phase++;
     if( phase == 3 ) [[EmulationSessionController instance] cocoaBreak];
     else select_machine( phase == 1 ? @"48_ntsc" : @"48" );
@@ -155,6 +359,7 @@ check_panel( NSTimer *timer )
 {
   audio = getenv( "FUSE_TEST_AUDIO" ) != NULL;
   earlyBreak = getenv( "FUSE_TEST_EARLY_BREAK" ) != NULL;
+  failureProbe = getenv( "FUSE_TEST_SETTINGS_FAILURE" ) != NULL;
   Method method = class_getInstanceMethod( objc_getClass( "Emulator" ),
                                           @selector(runWorkerFrame:budget:) );
   assert( method );

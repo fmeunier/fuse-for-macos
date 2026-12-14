@@ -169,7 +169,7 @@
 		B61F468109121DF100C8096C /* zxcf.c in Sources */ = {isa = PBXBuildFile; fileRef = B601847B065A586900B0BE59 /* zxcf.c */; };
 		B61F468209121DF100C8096C /* slt.c in Sources */ = {isa = PBXBuildFile; fileRef = B68C40C106749716009ED517 /* slt.c */; };
 		B61F468309121DF100C8096C /* ula.c in Sources */ = {isa = PBXBuildFile; fileRef = B6AB429D0677466E007C50EF /* ula.c */; };
-		B61F468409121DF100C8096C /* JoystickConfigurationController.m in Sources */ = {isa = PBXBuildFile; fileRef = B611190306A1FA12006D2711 /* JoystickConfigurationController.m */; };
+		B61F468409121DF100C8096C /* JoystickConfigurationController.m in Sources */ = {isa = PBXBuildFile; fileRef = B611190306A1FA12006D2711 /* JoystickConfigurationController.m */; settings = {COMPILER_FLAGS = "-fobjc-exceptions"; }; };
 		B61F468509121DF100C8096C /* kempmouse.c in Sources */ = {isa = PBXBuildFile; fileRef = B68C17DC06C8C0DC004981AE /* kempmouse.c */; };
 		B61F468609121DF100C8096C /* if1.c in Sources */ = {isa = PBXBuildFile; fileRef = B6C8B723076D2B1A0007B7B5 /* if1.c */; };
 		B61F468709121DF100C8096C /* RollbackController.m in Sources */ = {isa = PBXBuildFile; fileRef = B63F994A077182B4004D6DFA /* RollbackController.m */; };
@@ -285,6 +285,7 @@
 		B6A6F10E0B3D6360000B88E9 /* cocoaerror.m in Sources */ = {isa = PBXBuildFile; fileRef = B6A6F10D0B3D6360000B88E9 /* cocoaerror.m */; };
 		B6A6F1200B3EA737000B88E9 /* cocoascreenshot.m in Sources */ = {isa = PBXBuildFile; fileRef = B6A6F11E0B3EA737000B88E9 /* cocoascreenshot.m */; };
 		B6B076B30B59FE9A00D4F95C /* Emulator.m in Sources */ = {isa = PBXBuildFile; fileRef = B6B076B10B59FE9A00D4F95C /* Emulator.m */; };
+		364189AB0C001FEA1692C233 /* SettingsDraft.m in Sources */ = {isa = PBXBuildFile; fileRef = 364189AB0C001FEA1692C232 /* SettingsDraft.m */; };
 		B7A1C4223A77EE0000C0DE01 /* EmulationSessionController.m in Sources */ = {isa = PBXBuildFile; fileRef = B7A1C4213A77EE0000C0DE01 /* EmulationSessionController.m */; };
 		B7A1C4273A77EE0000C0DE01 /* DisplayHostView.m in Sources */ = {isa = PBXBuildFile; fileRef = B7A1C4263A77EE0000C0DE01 /* DisplayHostView.m */; };
 		B7A1C42A3A78F00000C0DE01 /* MetalDisplayView.m in Sources */ = {isa = PBXBuildFile; fileRef = B7A1C4293A78F00000C0DE01 /* MetalDisplayView.m */; };
@@ -782,6 +783,8 @@
 		B6AF242A04156EE700F48F48 /* blank.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = blank.icns; path = resources/blank.icns; sourceTree = SOURCE_ROOT; };
 		B6B076B00B59FE9A00D4F95C /* Emulator.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = Emulator.h; sourceTree = "<group>"; };
 		B6B076B10B59FE9A00D4F95C /* Emulator.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = Emulator.m; sourceTree = "<group>"; };
+		364189AB0C001FEA1692C231 /* SettingsDraft.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SettingsDraft.h; sourceTree = "<group>"; };
+		364189AB0C001FEA1692C232 /* SettingsDraft.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SettingsDraft.m; sourceTree = "<group>"; };
 		B7A1C4203A77EE0000C0DE01 /* EmulationSessionController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = EmulationSessionController.h; sourceTree = "<group>"; };
 		B7A1C4213A77EE0000C0DE01 /* EmulationSessionController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = EmulationSessionController.m; sourceTree = "<group>"; };
 		B6B274051672AC8C00FC209B /* paths.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = paths.c; sourceTree = "<group>"; };
@@ -1526,6 +1529,8 @@
 			children = (
 				B6B076B00B59FE9A00D4F95C /* Emulator.h */,
 				B6B076B10B59FE9A00D4F95C /* Emulator.m */,
+				364189AB0C001FEA1692C231 /* SettingsDraft.h */,
+				364189AB0C001FEA1692C232 /* SettingsDraft.m */,
 				B7A1C4203A77EE0000C0DE01 /* EmulationSessionController.h */,
 				B7A1C4213A77EE0000C0DE01 /* EmulationSessionController.m */,
 			);
@@ -2893,6 +2898,7 @@
 				B6D0E10B1CFD54D400202683 /* uimedia.c in Sources */,
 				B615BFE80B4261E50082D535 /* HIDJoysticks.m in Sources */,
 				B6B076B30B59FE9A00D4F95C /* Emulator.m in Sources */,
+				364189AB0C001FEA1692C233 /* SettingsDraft.m in Sources */,
 				B7A1C4223A77EE0000C0DE01 /* EmulationSessionController.m in Sources */,
 				B7A1C4273A77EE0000C0DE01 /* DisplayHostView.m in Sources */,
 				B6D0E1031CFD547C00202683 /* didaktik.c in Sources */,

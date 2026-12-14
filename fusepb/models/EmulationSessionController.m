@@ -277,9 +277,19 @@ overlay_item_state( ui_statusbar_state state )
   if( !stop_requested ) [proxy_emulator unpause];
 }
 
--(BOOL) applyMachinePreference
+-(NSDictionary *) settingsSnapshot
 {
-  return !stop_requested && [proxy_emulator applyMachinePreference];
+  return stop_requested ? nil : [proxy_emulator settingsSnapshot];
+}
+
+-(NSDictionary *) submitSettings:(NSDictionary *)edits
+{
+  return stop_requested ? nil : [proxy_emulator submitSettings:edits];
+}
+
+-(NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve
+{
+  return stop_requested ? nil : [proxy_emulator answerSettings:generation approve:approve];
 }
 
 -(void) reset

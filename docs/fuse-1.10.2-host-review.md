@@ -153,14 +153,58 @@ Cocoa inbox and replace the extraction test with the released API test.
 
 ### 3. Stage runtime edits (`.6.3`)
 
-`PreferencesController.m` currently writes defaults on opening, reloads live
-settings on closing, and runs posthooks on AppKit. SwiftUI `@AppStorage` and
-`JoystickConfigurationController.m` also write through. Pausing does not make
-those owner-thread host operations. Stage edits, retain the original persisted
-values for cancellation, and submit a diff to a fresh worker-owned copy.
+At review time `PreferencesController.m` wrote defaults on opening, reloaded
+live settings on closing, and ran posthooks on AppKit. SwiftUI `@AppStorage`
+and `JoystickConfigurationController.m` also wrote through. Pausing does not
+make these owner-thread host operations. Stage edits and submit a diff to a
+fresh worker-owned copy.
 Only include runtime fields allowed by the matching `settings_check_runtime()`.
 Keep autosave, fullscreen, status bar and native presentation outside the batch.
 Free owned copies with `fuse_host_free_settings()`. Applying is not saving.
+
+**Candidate construction:** The generated
+`cocoa_build_runtime_candidate()` compares two borrowed, typed snapshots,
+merges only edited runtime fields into a fresh `fuse_host_copy_settings()`
+record and validates with `legacy = 0`. It never imports `start_machine` from
+the edited snapshot. `test_settings_release.py` checks the field set against
+the released validator.
+
+**Worker transaction:** `WorkerSettings.h`
+stages a changed machine target before host submission. The explicit choice in
+Settings authorizes the switch, so the worker proceeds without a second dialog.
+A required peripheral reset goes back to AppKit only if Confirm Actions is
+enabled in the proposed settings. Otherwise the worker proceeds automatically
+through the same revalidation and RZX teardown.
+A pending proposal and the pre-approval state stay on the worker. A generation
+identifies each question. Cancel or discard releases both records. Approval
+rechecks state and validation, consumes the answer before calling out, then
+stops RZX before submitting the authorized change. Readback after `OK` or
+`MEDIA_ERROR` is owned by the caller. A missing readback must not cause a
+second apply. `test_settings_boundary.py` links Deployment's real copy, apply,
+validation and free paths with simulated engine admission and device effects.
+
+**Native staging (connected to the panel):** `cocoa_preference_values()`
+projects a record into an immutable dictionary without touching shared defaults.
+On the main thread, `SettingsDraft` seeds a unique defaults suite for one
+presentation. The suite is disk-backed, not a volatile domain. `changes` only
+returns edited keys from the opening projection. `cocoa_read_preferences()`
+reads a supplied store, retaining the existing string and ROM conversions.
+Both SwiftUI hosting views use the draft as their default AppStorage store.
+Joystick Apply writes into the outer draft; Reset and printer file choices
+are staged too. ROM paths stay in the panel's editable row dictionaries.
+The modal cleanup detaches both hosting views and discards the suite. The
+native execution probe reuses one controller, checks Video's automatic
+filter repair in the draft and exercises nested joystick Apply and Cancel.
+
+**Panel handoff:** Opening copies a worker snapshot by value. AppKit builds
+ROM rows from a detached record. After the modal loop returns, but before
+releasing its pause, the panel sends only normalized edits. The worker merges
+these onto current state, retaining the proposal across any authorization
+alert. The host owns machine, peripheral and printer operations. Presentation
+and physical joystick edits are applied on the worker after host acceptance
+and readback. AppKit persists returned values for edited keys, not the draft.
+The isolated native execution probe cancels a mixed DivMMC edit, approves
+enable and disable, then verifies prompt-free switching in both audio modes.
 
 - Submit with `allow_reset = 0`. `NEEDS_RESET` leaves the candidate unapplied;
   return to AppKit, authorize explicitly, then revalidate before resubmission.

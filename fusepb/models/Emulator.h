@@ -89,7 +89,9 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) pause;
 -(void) unpause;
 /* NO means the engine can only shut down. */
--(BOOL) applyMachinePreference;
+-(bycopy NSDictionary *) settingsSnapshot;
+-(bycopy NSDictionary *) submitSettings:(bycopy NSDictionary *)edits;
+-(bycopy NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve;
 -(void) reset;
 -(void) hard_reset;
 -(void) nmi;

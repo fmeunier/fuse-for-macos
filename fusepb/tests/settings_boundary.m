@@ -2,6 +2,7 @@
    generated settings_info. No app launch, real preferences or UI required. */
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
+#import "SettingsDraft.h"
 
 #include <assert.h>
 #include "settings_cocoa.h"
@@ -52,6 +53,81 @@ report( const char *operation )
   defaults_calls = controller_calls = 0;
 }
 
+/* Admission and device effects are simulated. Copy, apply, validation and
+   ownership use the linked application's implementations. */
+void probe_worker_settings( void );
+static fuse_host_operation_result admission = FUSE_HOST_OPERATION_OK;
+
+fuse_host_operation_result
+fuse_engine_check_operation( void )
+{
+  assert( ![NSThread isMainThread] );
+  return admission;
+}
+
+static void
+probe_candidate( void )
+{
+  settings_info baseline = { 0 }, edited = { 0 }, live = { 0 };
+  settings_info *candidate = NULL;
+  int peripherals, rom_only;
+  NSDictionary *projected = cocoa_preference_values( &settings_current );
+  assert( [projected[@"machine"] isEqual:@"48"] && [projected[@"speed"] intValue] == 100 );
+  assert( !projected[@"snapshot"] && !projected[@"autosavesettings"] && !projected[@"recentsnapshots"] );
+  report( "native projection" );
+  settings_copy( &baseline, &settings_current );
+  settings_copy( &edited, &baseline );
+
+  /* Unedited fields may have advanced independently since the panel opened.
+     Neither a stale value nor an eager presentation write may override them. */
+  settings_current.emulation_speed = 123;
+  settings_set_string( &settings_current.rom_128_0, "/new-live.rom" );
+  settings_copy( &live, &settings_current );
+  edited.preferences_tab = 4;
+  edited.bilinear_filter = !baseline.bilinear_filter;
+  edited.autosave_settings = !baseline.autosave_settings;
+  edited.full_screen = !baseline.full_screen;
+  edited.statusbar = !baseline.statusbar;
+  settings_set_string( &edited.snapshot, "/not-a-preference.szx" );
+  settings_set_string( &edited.start_machine, "128" );
+  assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) == FUSE_HOST_OPERATION_OK );
+  assert( settings_equal( candidate, &live ) );
+  fuse_host_free_settings( candidate );
+
+  settings_set_string( &edited.rom_48_0, "/custom.rom" );
+  assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) == FUSE_HOST_OPERATION_OK );
+  assert( settings_check_runtime( candidate, 0, &peripherals, &rom_only ) );
+  assert( rom_only && !peripherals && !strcmp( candidate->rom_48_0, "/custom.rom" ) );
+  assert( candidate->rom_48_0 != edited.rom_48_0 );
+  fuse_host_free_settings( candidate );
+
+  edited.interface1 = !baseline.interface1;
+  settings_set_string( &edited.phantom_typist_mode, "Disabled" );
+  settings_set_string( &edited.printer_text_filename, NULL );
+  assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) == FUSE_HOST_OPERATION_OK );
+  assert( settings_check_runtime( candidate, 0, &peripherals, &rom_only ) );
+  assert( peripherals && !rom_only && !candidate->printer_text_filename );
+  assert( !strcmp( candidate->phantom_typist_mode, "Disabled" ) );
+  assert( candidate->emulation_speed == 123 && !strcmp( candidate->start_machine, "48" ) );
+  fuse_host_free_settings( candidate );
+
+  edited.emulation_speed = 0;
+  assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) ==
+          FUSE_HOST_OPERATION_INVALID_ARGUMENT && !candidate );
+  edited.emulation_speed = 145;
+  admission = FUSE_HOST_OPERATION_BUSY;
+  assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) == admission && !candidate );
+  admission = FUSE_HOST_OPERATION_OK;
+  assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) == FUSE_HOST_OPERATION_OK );
+  settings_free( &baseline );
+  settings_free( &edited );
+  assert( candidate->emulation_speed == 145 && !strcmp( candidate->rom_48_0, "/custom.rom" ) );
+  assert( settings_equal( &settings_current, &live ) );
+  settings_free( &live );
+  fuse_host_free_settings( candidate );
+  report( "runtime candidate" );
+}
+
 static void
 probe_worker( void )
 {
@@ -61,6 +137,9 @@ probe_worker( void )
   assert( settings_equal( &settings_current, &settings_default ) );
   report( "settings_init_defaults" );
   assert( settings_current_is_owned() );
+  probe_candidate();
+  probe_worker_settings();
+  report( "runtime transaction" );
   settings_dispose_current();
   assert( !settings_current_is_owned() );
   report( "settings_dispose_current" );
@@ -103,9 +182,56 @@ probe_worker( void )
   report( "settings_free" );
 }
 
+/* Use the real Foundation store before intercepting shared defaults. No
+   registration or edits in the application's preference domain. */
+static void
+probe_draft( void )
+{
+  NSUserDefaults *shared = [NSUserDefaults standardUserDefaults];
+  NSDictionary *before = [shared dictionaryRepresentation];
+  settings_info snapshot = { 0 }, edited = { 0 };
+  settings_defaults( &snapshot );
+  snapshot.emulation_speed = 143;
+  settings_set_string( &snapshot.rom_48_0, "/before.rom" );
+  NSDictionary *opening = cocoa_preference_values( &snapshot );
+  settings_free( &snapshot );
+  SettingsDraft *draft = [[SettingsDraft alloc] initWithValues:opening];
+  SettingsDraft *other = [[SettingsDraft alloc] initWithValues:opening];
+  assert( draft.store && other.store && !draft.changes.count );
+  [draft.store setInteger:120 forKey:@"speed"];
+  [draft.store setObject:@"128" forKey:@"machine"];
+  [draft.store setObject:@"" forKey:@"rom480"];
+  [draft.store setInteger:35 forKey:@"joystick1fire15"];
+  [draft.store setObject:@"unrelated" forKey:@"NSWindow Frame PreferencesWindow"];
+  [draft.store setObject:@[@"/ignored.szx"] forKey:@"recentsnapshots"];
+  NSDictionary *changes = draft.changes;
+  assert( changes.count == 4 && [changes[@"machine"] isEqual:@"128"] );
+  assert( [other.store integerForKey:@"speed"] == 143 && !other.changes.count );
+  settings_defaults( &edited );
+  assert( !cocoa_read_preferences( &edited, draft.store ) );
+  assert( edited.emulation_speed == 120 && edited.joystick_1_fire_15 == 35 );
+  assert( !strcmp( edited.rom_48_0, "48.rom" ) && !strcmp( edited.start_machine, "128" ) );
+  settings_free( &edited );
+  [draft resetToValues:cocoa_preference_values( &settings_default )];
+  assert( [draft.store integerForKey:@"speed"] == 100 && draft.changes.count == 2 );
+  [draft resetToValues:opening];
+  assert( !draft.changes.count );
+  NSString *suite = [[draft valueForKey:@"domain"] copy];
+  assert( [shared persistentDomainForName:suite].count );
+  [draft discard];
+  assert( !draft.store && ![shared persistentDomainForName:suite].count );
+  assert( [changes[@"speed"] intValue] == 120 );
+  [suite release];
+  [draft release];
+  [other release];
+  assert( [before isEqual:[shared dictionaryRepresentation]] );
+  puts( "settings-draft: isolated edits, reset, owned diff and discard passed" );
+}
+
 int main( void )
 {
   @autoreleasepool {
+    probe_draft();
     values = [NSMutableDictionary dictionary];
     observe( [NSUserDefaults class], @selector(standardUserDefaults), @selector(defaults) );
     observe( [NSUserDefaultsController class], @selector(sharedUserDefaultsController), @selector(controller) );

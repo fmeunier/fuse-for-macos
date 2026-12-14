@@ -17,14 +17,17 @@ def main():
   parser.add_argument('--require-isolation', action='store_true',
                       help='Accepted for compatibility; isolation is always required.')
   parser.parse_args()
-  objects = [OBJECTS / name for name in ('settings.o', 'SettingsCore.o', 'options.o', 'utils_string.o')]
+  objects = [OBJECTS / name for name in ('settings.o', 'SettingsCore.o', 'options.o',
+                                         'utils_string.o', 'fuse-config.o', 'SettingsDraft.o')]
   inputs = [PB / name for name in ('Makefile', 'settings.h', 'settings_cocoa.h', 'settings.m',
                                    'settings-cocoa-header.pl', 'settings-cocoa.pl',
                                    'settings-preferences.pl', 'settings-startup.pl')]
   core_inputs = [PB / name for name in ('SettingsCore.c', 'settings_core.inc', 'settings.h')]
   core_inputs += [PB.parent / 'fuse' / name for name in ('settings.pl', 'ui/options.dat')]
-  inputs += [PB.parent / 'fuse' / name for name in ('settings.dat', 'settings-header.pl')]
-  if (not all(p.exists() for p in objects + inputs + core_inputs) or
+  inputs += [PB.parent / 'fuse' / name for name in ('settings.dat', 'settings-header.pl', 'ui/options.dat')]
+  draft_inputs = [PB / 'models' / name for name in ('SettingsDraft.h', 'SettingsDraft.m')]
+  if (not all(p.exists() for p in objects + inputs + core_inputs + draft_inputs) or
+      any(p.stat().st_mtime_ns > objects[-1].stat().st_mtime_ns for p in draft_inputs) or
       any(p.stat().st_mtime_ns > objects[1].stat().st_mtime_ns for p in core_inputs) or
       any(p.stat().st_mtime_ns > objects[0].stat().st_mtime_ns for p in inputs)):
     raise SystemExit('Missing or stale Cocoa settings build. Run make fuse first.')
@@ -37,7 +40,10 @@ def run_boundary(directory, objects):
                ('libspectrum', 'libgcrypt', 'libgpg-error')]
   binary = directory / 'settings-boundary'
   subprocess.run(['xcrun', 'clang', '-Wall', '-Werror', '-Wl,-dead_strip',
-                  '-I', PB, Path(__file__).with_name('settings_boundary.m'),
+                  '-I', PB, '-I', PB / 'models', '-I', PB.parent / 'fuse',
+                  '-I', DEPS / 'libgcrypt-prefix/include', '-I', DEPS / 'libgpg-error-prefix/include',
+                  Path(__file__).with_name('settings_boundary.m'),
+                  Path(__file__).with_name('worker_settings.m'),
                   *objects, *libraries, '-liconv', '-lz', '-lbz2',
                   '-framework', 'Cocoa', '-o', binary], check=True)
   result = subprocess.run([binary], cwd=directory, timeout=20,

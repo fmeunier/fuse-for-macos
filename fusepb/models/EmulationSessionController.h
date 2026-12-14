@@ -72,7 +72,9 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
                           top:(unsigned short)top;
 -(void) pause;
 -(void) unpause;
--(BOOL) applyMachinePreference;
+-(NSDictionary *) settingsSnapshot;
+-(NSDictionary *) submitSettings:(NSDictionary *)edits;
+-(NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve;
 -(void) reset;
 -(void) hard_reset;
 -(void) nmi;

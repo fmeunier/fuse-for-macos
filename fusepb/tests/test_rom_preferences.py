@@ -209,6 +209,7 @@ static void step(void) {
 @interface EmulationSessionController : NSObject
 + (instancetype)instance;
 - (void)pause;
+- (NSDictionary *)settingsSnapshot;
 - (void)unpause;
 - (void)stop;
 @end
@@ -219,29 +220,35 @@ static void step(void) {
   return instance;
 }
 - (void)pause { pause_count++; }
+- (NSDictionary *)settingsSnapshot { step(); return @{}; }
 - (void)unpause { pause_count--; }
 - (void)stop { assert(terminal_failure && pause_count == 1); stops++; }
 @end
-static int settings_current;
-static void settings_write_config(int *settings) { step(); }
-static NSMutableArray *settings_set_rom_array(int *settings) {
-  step();
-  return [NSMutableArray array];
-}
+enum { NSModalResponseOK = 1 };
+@interface SettingsDraft : NSObject
+- (instancetype)initWithValues:(NSDictionary *)values;
+- (void)discard;
+@end
+@implementation SettingsDraft
+- (instancetype)initWithValues:(NSDictionary *)values { return [super init]; }
+- (void)discard {}
+@end
 static NSString * const NSWindowWillCloseNotification = @"TestWindowWillClose";
 @interface TestRoot : NSObject
 - (void)schedulePeripheralsWarmup;
+- (void)endEditingSession;
 @end
 @implementation TestRoot
+- (void)endEditingSession {}
 - (void)schedulePeripheralsWarmup { step(); }
 @end
 @interface TestApplication : NSObject
-- (void)runModalForWindow:(id)window;
+- (NSInteger)runModalForWindow:(id)window;
 @end
 @implementation TestApplication
-- (void)runModalForWindow:(id)window {
+- (NSInteger)runModalForWindow:(id)window {
   assert(pause_count == 1); step();
-  if(terminal_failure) [window setValue:@YES forKey:@"machineSelectionFailed"];
+  return NSModalResponseOK;
 }
 @end
 static TestApplication *NSApp;
@@ -255,6 +262,7 @@ static TestApplication *NSApp;
   NSMutableArray *machineRoms;
   BOOL machineSelectionFailed;
   TestRoot *preferencesRootContainerView;
+  SettingsDraft *draft;
 }
 - (void)configurePreferencesRootContainerView;
 - (void)fixPhantomTypistMode;
@@ -271,6 +279,8 @@ static TestApplication *NSApp;
   [preferencesRootContainerView release];
   [super dealloc];
 }
+- (NSMutableArray *)draftROMRows { step(); return [NSMutableArray array]; }
+- (void)applyDraft { assert(pause_count == 1); step(); machineSelectionFailed = terminal_failure; }
 - (void)configurePreferencesRootContainerView { step(); }
 - (void)fixPhantomTypistMode { step(); }
 - (id)window { return self; }
@@ -296,7 +306,7 @@ int main(void) {
     NSApp = [TestApplication new];
     PreferencesController *preferences = [PreferencesController new];
     // Exercise normal return, then exceptions at every setup/modal stage.
-    for (fail_stage = 0; fail_stage <= 7; fail_stage++) {
+    for (fail_stage = 0; fail_stage <= 8; fail_stage++) {
       current_stage = 0;
       BOOL caught = NO;
       @try { [preferences showWindow:nil]; }

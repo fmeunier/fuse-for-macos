@@ -1,4 +1,4 @@
-/* JoystickConfigurationController.m: Routines for dealing with the joystick cofiguration panel
+/* JoystickConfigurationController.m: Routines for dealing with the joystick configuration panel
    Copyright (c) 2004 Fredrick Meunier
 
    $Id$
@@ -25,126 +25,17 @@
 
 #import "JoystickConfigurationController.h"
 
-#include <config.h>
-
-#include <assert.h>
-
-#include "settings.h"
-
 @interface JoystickConfigurationContainerView : NSView
 
 - (void)configureForTargetNumber:(NSNumber *)targetNumber
                            xAxis:(NSNumber *)xAxis
                            yAxis:(NSNumber *)yAxis
-                       fireValues:(NSArray *)fireValues;
+                      fireValues:(NSArray *)fireValues;
 - (NSDictionary *)defaultsValues;
-- (NSNumber *)selectedXAxisValue;
-- (NSNumber *)selectedYAxisValue;
-- (NSArray *)selectedFireValues;
 
 @end
 
-static void
-update_current_joystick_settings( int joystick_number, int x_axis, int y_axis,
-                                  NSArray *fire_values )
-{
-  switch( joystick_number ) {
-  case 1:
-    settings_current.joy1_xaxis = x_axis;
-    settings_current.joy1_yaxis = y_axis;
-    settings_current.joystick_1_fire_1 = [[fire_values objectAtIndex:0] intValue];
-    settings_current.joystick_1_fire_2 = [[fire_values objectAtIndex:1] intValue];
-    settings_current.joystick_1_fire_3 = [[fire_values objectAtIndex:2] intValue];
-    settings_current.joystick_1_fire_4 = [[fire_values objectAtIndex:3] intValue];
-    settings_current.joystick_1_fire_5 = [[fire_values objectAtIndex:4] intValue];
-    settings_current.joystick_1_fire_6 = [[fire_values objectAtIndex:5] intValue];
-    settings_current.joystick_1_fire_7 = [[fire_values objectAtIndex:6] intValue];
-    settings_current.joystick_1_fire_8 = [[fire_values objectAtIndex:7] intValue];
-    settings_current.joystick_1_fire_9 = [[fire_values objectAtIndex:8] intValue];
-    settings_current.joystick_1_fire_10 = [[fire_values objectAtIndex:9] intValue];
-    settings_current.joystick_1_fire_11 = [[fire_values objectAtIndex:10] intValue];
-    settings_current.joystick_1_fire_12 = [[fire_values objectAtIndex:11] intValue];
-    settings_current.joystick_1_fire_13 = [[fire_values objectAtIndex:12] intValue];
-    settings_current.joystick_1_fire_14 = [[fire_values objectAtIndex:13] intValue];
-    settings_current.joystick_1_fire_15 = [[fire_values objectAtIndex:14] intValue];
-    break;
-  case 2:
-    settings_current.joy2_xaxis = x_axis;
-    settings_current.joy2_yaxis = y_axis;
-    settings_current.joystick_2_fire_1 = [[fire_values objectAtIndex:0] intValue];
-    settings_current.joystick_2_fire_2 = [[fire_values objectAtIndex:1] intValue];
-    settings_current.joystick_2_fire_3 = [[fire_values objectAtIndex:2] intValue];
-    settings_current.joystick_2_fire_4 = [[fire_values objectAtIndex:3] intValue];
-    settings_current.joystick_2_fire_5 = [[fire_values objectAtIndex:4] intValue];
-    settings_current.joystick_2_fire_6 = [[fire_values objectAtIndex:5] intValue];
-    settings_current.joystick_2_fire_7 = [[fire_values objectAtIndex:6] intValue];
-    settings_current.joystick_2_fire_8 = [[fire_values objectAtIndex:7] intValue];
-    settings_current.joystick_2_fire_9 = [[fire_values objectAtIndex:8] intValue];
-    settings_current.joystick_2_fire_10 = [[fire_values objectAtIndex:9] intValue];
-    settings_current.joystick_2_fire_11 = [[fire_values objectAtIndex:10] intValue];
-    settings_current.joystick_2_fire_12 = [[fire_values objectAtIndex:11] intValue];
-    settings_current.joystick_2_fire_13 = [[fire_values objectAtIndex:12] intValue];
-    settings_current.joystick_2_fire_14 = [[fire_values objectAtIndex:13] intValue];
-    settings_current.joystick_2_fire_15 = [[fire_values objectAtIndex:14] intValue];
-    break;
-  default:
-    assert( 0 );
-  }
-}
-
-static NSArray *
-joystick_fire_values_for_settings( int joystick_number )
-{
-  NSMutableArray *values;
-
-  values = [NSMutableArray arrayWithCapacity:15];
-
-  switch( joystick_number ) {
-  case 1:
-    [values addObject:@(settings_current.joystick_1_fire_1)];
-    [values addObject:@(settings_current.joystick_1_fire_2)];
-    [values addObject:@(settings_current.joystick_1_fire_3)];
-    [values addObject:@(settings_current.joystick_1_fire_4)];
-    [values addObject:@(settings_current.joystick_1_fire_5)];
-    [values addObject:@(settings_current.joystick_1_fire_6)];
-    [values addObject:@(settings_current.joystick_1_fire_7)];
-    [values addObject:@(settings_current.joystick_1_fire_8)];
-    [values addObject:@(settings_current.joystick_1_fire_9)];
-    [values addObject:@(settings_current.joystick_1_fire_10)];
-    [values addObject:@(settings_current.joystick_1_fire_11)];
-    [values addObject:@(settings_current.joystick_1_fire_12)];
-    [values addObject:@(settings_current.joystick_1_fire_13)];
-    [values addObject:@(settings_current.joystick_1_fire_14)];
-    [values addObject:@(settings_current.joystick_1_fire_15)];
-    break;
-  case 2:
-    [values addObject:@(settings_current.joystick_2_fire_1)];
-    [values addObject:@(settings_current.joystick_2_fire_2)];
-    [values addObject:@(settings_current.joystick_2_fire_3)];
-    [values addObject:@(settings_current.joystick_2_fire_4)];
-    [values addObject:@(settings_current.joystick_2_fire_5)];
-    [values addObject:@(settings_current.joystick_2_fire_6)];
-    [values addObject:@(settings_current.joystick_2_fire_7)];
-    [values addObject:@(settings_current.joystick_2_fire_8)];
-    [values addObject:@(settings_current.joystick_2_fire_9)];
-    [values addObject:@(settings_current.joystick_2_fire_10)];
-    [values addObject:@(settings_current.joystick_2_fire_11)];
-    [values addObject:@(settings_current.joystick_2_fire_12)];
-    [values addObject:@(settings_current.joystick_2_fire_13)];
-    [values addObject:@(settings_current.joystick_2_fire_14)];
-    [values addObject:@(settings_current.joystick_2_fire_15)];
-    break;
-  default:
-    assert( 0 );
-  }
-
-  return values;
-}
-
 @interface JoystickConfigurationController () <NSWindowDelegate>
-
-- (void)installContainerView;
-
 @end
 
 @implementation JoystickConfigurationController
@@ -152,58 +43,33 @@ joystick_fire_values_for_settings( int joystick_number )
 - (id)init
 {
   self = [super initWithWindowNibName:@"JoystickConfiguration"];
-
   [self setWindowFrameAutosaveName:@"JoystickConfigurationSwiftUIWindow"];
-
   return self;
 }
 
 - (void)awakeFromNib
 {
-  NSWindow *window;
-
-  window = [self window];
-  [[self window] setDelegate:self];
+  NSWindow *window = [self window];
+  [window setDelegate:self];
   [window setContentMinSize:NSMakeSize( 696, 312 )];
   [window setContentSize:NSMakeSize( 696, 312 )];
 
   containerView = [[JoystickConfigurationContainerView alloc]
                     initWithFrame:[contentContainer bounds]];
   [containerView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-
-  [self installContainerView];
+  [contentContainer addSubview:containerView];
 }
 
 - (void)dealloc
 {
   [containerView release];
-
   [super dealloc];
 }
 
 - (IBAction)apply:(id)sender
 {
-  NSUserDefaults *currentValues;
-  NSDictionary *defaultsValues;
-  NSArray *fire_values;
-  NSEnumerator *key_enumerator;
-  id key;
-
-  currentValues = [NSUserDefaults standardUserDefaults];
-
-  defaultsValues = [containerView defaultsValues];
-  key_enumerator = [defaultsValues keyEnumerator];
-
-  while( ( key = [key_enumerator nextObject] ) ) {
-    [currentValues setObject:[defaultsValues objectForKey:key] forKey:key];
-  }
-
-  fire_values = [containerView selectedFireValues];
-  update_current_joystick_settings( joyNum,
-                                    [[containerView selectedXAxisValue] intValue],
-                                    [[containerView selectedYAxisValue] intValue],
-                                    fire_values );
-
+  NSDictionary *values = [containerView defaultsValues];
+  for( NSString *key in values ) [draftStore setObject:values[key] forKey:key];
   [self cancel:self];
 }
 
@@ -213,12 +79,6 @@ joystick_fire_values_for_settings( int joystick_number )
   [[self window] close];
 }
 
-- (void)installContainerView
-{
-  [containerView setFrame:[contentContainer bounds]];
-  [contentContainer addSubview:containerView];
-}
-
 - (void)windowWillClose:(NSNotification *)notification
 {
   if( [notification object] == [self window] && [NSApp modalWindow] == [self window] ) {
@@ -226,32 +86,33 @@ joystick_fire_values_for_settings( int joystick_number )
   }
 }
 
-- (void)showWindow:(id)sender
+- (void)showWindow:(id)sender draftStore:(NSUserDefaults *)store
 {
-  int x_axis, y_axis;
+  NSInteger slot = [sender tag];
+  if( !store || ( slot != 1 && slot != 2 ) ) return;
 
-  joyNum = [sender tag];
-
-  switch( joyNum ) {
-  case 1:
-    x_axis = settings_current.joy1_xaxis;
-    y_axis = settings_current.joy1_yaxis;
-    break;
-  case 2:
-    x_axis = settings_current.joy2_xaxis;
-    y_axis = settings_current.joy2_yaxis;
-    break;
-  default:
-    assert( 0 );
+  /* Load the nib before configuring the first presentation. Reopening within
+     Settings must see the preceding Apply, not the running joystick state. */
+  NSWindow *window = [self window];
+  NSMutableArray *buttons = [NSMutableArray arrayWithCapacity:15];
+  for( int button = 1; button <= 15; button++ ) {
+    NSString *key = [NSString stringWithFormat:@"joystick%ldfire%d", (long)slot, button];
+    [buttons addObject:@([store integerForKey:key])];
   }
-
-  [containerView configureForTargetNumber:@(joyNum)
-                                     xAxis:@(x_axis)
-                                     yAxis:@(y_axis)
-                                 fireValues:joystick_fire_values_for_settings( joyNum )];
-
-  [super showWindow:sender];
-  [NSApp runModalForWindow:[self window]];
+  NSString *x = [NSString stringWithFormat:@"joy%ldx", (long)slot];
+  NSString *y = [NSString stringWithFormat:@"joy%ldy", (long)slot];
+  [containerView configureForTargetNumber:@(slot)
+                                   xAxis:@([store integerForKey:x])
+                                   yAxis:@([store integerForKey:y])
+                              fireValues:buttons];
+  draftStore = [store retain];
+  @try {
+    [super showWindow:sender];
+    [NSApp runModalForWindow:window];
+  } @finally {
+    [draftStore release];
+    draftStore = nil;
+  }
 }
 
 @end

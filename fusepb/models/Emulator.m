@@ -47,11 +47,15 @@
 #include "movie.h"
 #include "peripherals/disk/didaktik.h"
 #include "peripherals/multiface.h"
+#include "peripherals/joystick.h"
 #include "profile.h"
 #include "psg.h"
 #include "rzx.h"
 #include "settings.h"
 #include "settings_cocoa.h"
+#include "WorkerSettings.h"
+#include "ui/scaler/scaler.h"
+#include "ui/uidisplay.h"
 #include "simpleide.h"
 #include "screenshot.h"
 #include "sound.h"
@@ -117,6 +121,16 @@ cocoa_preflight_saved_machine( int argc, char **argv )
 static Emulator *instance = nil;
 /* Only the singleton core's owner thread accesses this gate. */
 static worker_debugger workerDebugger;
+static worker_settings_pending pendingSettings;
+static NSDictionary *pendingEdits;
+
+static void
+discard_settings_question( void )
+{
+  worker_settings_discard( &pendingSettings );
+  [pendingEdits release];
+  pendingEdits = nil;
+}
 
 -(void) publishDebuggerStop:(worker_debugger_stop *)stop
 {
@@ -299,6 +313,7 @@ static worker_debugger workerDebugger;
 
   [self stopEmulationTimer];
   [serverConnection invalidate];
+  discard_settings_question();
 
   fuse_shutdown();
 
@@ -564,35 +579,88 @@ cocoa_capture_machine_error( const char *message )
   return YES;
 }
 
--(BOOL) applyMachinePreference
+-(bycopy NSDictionary *) settingsSnapshot
 {
-  fuse_host_operation_result result;
-  if( !strcmp( machine_current->id, settings_current.start_machine ) ) return YES;
-  if( stop_rzx_before_reset() ) {
-    settings_set_string( &settings_current.start_machine, machine_current->id );
-    ui_error( UI_ERROR_ERROR, "Could not apply the selected machine" );
-    return YES;
-  }
+  settings_info *snapshot;
+  if( !isPaused || machineFailure || decisionPending || pendingSettings.candidate ) return nil;
+  if( fuse_host_copy_settings( &snapshot ) != FUSE_HOST_OPERATION_OK ) return nil;
+  NSDictionary *values = cocoa_preference_values( snapshot );
+  fuse_host_free_settings( snapshot );
+  return values;
+}
 
-  NSMutableArray *errors = [NSMutableArray array];
-  selectionErrors = errors;
-  result = fuse_host_select_machine( settings_current.start_machine );
+/* Only presentation and physical input mappings are adapter-owned. The host
+   has already performed any machine, peripheral and printer operations. */
+static void
+apply_adapter_edits( NSDictionary *edits )
+{
+  int old_bilinear = settings_current.bilinear_filter;
+  cocoa_merge_adapter_values( &settings_current, edits );
+  display_refresh_all();
+  const char *mode = settings_current.start_scaler_mode;
+  if( ( mode && current_scaler != scaler_get_type( mode ) && !scaler_select_id( mode ) ) ||
+      old_bilinear != settings_current.bilinear_filter )
+    uidisplay_hotswap_gfx_mode();
+  if( edits[@"joy1num"] || edits[@"joy2num"] ) {
+    joystick_end();
+    joystick_init( NULL );
+  }
+}
+
+-(NSDictionary *) finishSettings:(worker_settings_outcome)outcome edits:(NSDictionary *)edits
+{
+  NSMutableDictionary *reply = [NSMutableDictionary dictionaryWithObject:@(outcome.result)
+                                                                  forKey:@"result"];
+  NSArray *errors = selectionErrors;
   selectionErrors = nil;
-  if( result == FUSE_HOST_OPERATION_FAILED ) {
-    /* Selection may already have replaced the machine and its event queue.
-       Do not inspect, restore or resume the failed engine. */
+  if( outcome.result == FUSE_HOST_OPERATION_FAILED ) {
     NSString *reason = errors.count ? [errors componentsJoinedByString:@"\n"] :
-      @"The selected machine could not be initialized.";
+      @"The emulator could not apply the new settings.";
     machineFailure = [[reason stringByAppendingString:@"\n\nFuse can’t continue and will quit."] copy];
-    return NO;
+  } else if( outcome.result == FUSE_HOST_OPERATION_NEEDS_RESET ) {
+    pendingEdits = [edits copy];
+    reply[@"generation"] = @(pendingSettings.generation);
+  } else if( outcome.actual ) {
+    apply_adapter_edits( edits );
+    cocoa_merge_adapter_values( outcome.actual, edits );
+    reply[@"values"] = cocoa_preference_values( outcome.actual );
+    fuse_host_free_settings( outcome.actual );
   }
-  if( result != FUSE_HOST_OPERATION_OK ) {
-    settings_set_string( &settings_current.start_machine, machine_current->id );
-    if( !errors.count ) ui_error( UI_ERROR_ERROR, "Could not apply the selected machine" );
-  }
-  for( NSString *message in errors )
-    ui_error_specific( UI_ERROR_ERROR, [message UTF8String] );
-  return YES;
+  if( errors.count ) reply[@"message"] = [errors componentsJoinedByString:@"\n"];
+  else if( outcome.rzx_stop_failed ) reply[@"message"] = @"Could not stop the RZX session.";
+  return reply;
+}
+
+-(bycopy NSDictionary *) submitSettings:(bycopy NSDictionary *)edits
+{
+  settings_info *edited;
+  if( !isPaused || machineFailure || decisionPending || pendingSettings.candidate || !edits ) return nil;
+  if( fuse_host_copy_settings( &edited ) != FUSE_HOST_OPERATION_OK ) return nil;
+  cocoa_merge_runtime_values( edited, edits );
+  selectionErrors = [NSMutableArray array];
+  worker_settings_outcome outcome = worker_settings_submit( &pendingSettings, &settings_current, edited );
+  fuse_host_free_settings( edited );
+  /* Machine selection is explicit. For peripheral resets use the proposed
+     Confirm Actions value, including edits made in this presentation. */
+  if( outcome.result == FUSE_HOST_OPERATION_NEEDS_RESET &&
+      ( pendingSettings.question == WORKER_SETTINGS_SELECT_MACHINE ||
+        !pendingSettings.candidate->confirm_actions ) )
+    outcome = worker_settings_reply( &pendingSettings, pendingSettings.generation,
+                                     1, decisionPending, stop_rzx_before_reset );
+  return [self finishSettings:outcome edits:edits];
+}
+
+-(bycopy NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve
+{
+  if( !isPaused || machineFailure || !pendingEdits || pendingSettings.generation != generation )
+    return @{ @"result": @(FUSE_HOST_OPERATION_STALE) };
+  NSDictionary *edits = [pendingEdits autorelease];
+  pendingEdits = nil;
+  selectionErrors = [NSMutableArray array];
+  worker_settings_outcome outcome = worker_settings_reply( &pendingSettings, generation,
+                                                          approve, decisionPending,
+                                                          stop_rzx_before_reset );
+  return [self finishSettings:outcome edits:edits];
 }
 
 -(void) reset

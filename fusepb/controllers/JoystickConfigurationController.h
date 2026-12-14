@@ -31,9 +31,9 @@
   IBOutlet NSView *contentContainer;
 
   JoystickConfigurationContainerView *containerView;
-  int joyNum;
+  NSUserDefaults *draftStore;
 }
 - (IBAction)apply:(id)sender;
 - (IBAction)cancel:(id)sender;
-- (void)showWindow:(id)sender;
+- (void)showWindow:(id)sender draftStore:(NSUserDefaults *)store;
 @end

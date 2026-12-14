@@ -32,6 +32,21 @@ def main():
   native = generate('--native', 'settings.dat').decode()
   if native != (PB / 'settings.m').read_text():
     raise RuntimeError('Deployment native settings generation is stale')
+  # Bindings in both hosting views and the nested joystick editor must have
+  # draft values, without seeding launch files or unrelated app preferences.
+  projected = set(re.findall(r'\[currentValues setObject:.*?forKey:@"([^"]+)"', native))
+  bindings = set()
+  for view in (PB / 'controllers').glob('*Preferences*.swift'):
+    bindings.update(re.findall(r'@AppStorage\("([^"]+)"', view.read_text()))
+  joystick = {f'joy{slot}{axis}' for slot in (1, 2) for axis in 'xy'}
+  joystick.update(f'joystick{slot}fire{button}' for slot in (1, 2) for button in range(1, 16))
+  missing = (bindings | joystick) - projected
+  if not bindings or missing:
+    raise RuntimeError(f'Missing Settings draft mappings: {sorted(missing)}')
+  forbidden = projected & {'snapshot', 'tapefile', 'recentsnapshots', 'autosavesettings'}
+  if forbidden:
+    raise RuntimeError(f'Unexpected Settings draft mappings: {sorted(forbidden)}')
+  print(f'settings-draft: {len(bindings)} AppStorage and {len(joystick)} joystick keys covered')
   core = (PB / 'settings_core.inc').read_text()
   # Check the macOS launch surface, excluding the automation-only build.
   for pattern in (r'^    \{ +"(?!automation-).*$', r'^    case .*: settings.*$',
@@ -39,7 +54,15 @@ def main():
     expected = re.findall(pattern, core, re.MULTILINE)
     if not expected or expected != re.findall(pattern, native, re.MULTILINE):
       raise RuntimeError(f'Launch mapping differs: {pattern}')
-  print(f'settings-release: unmodified {TAG} generators, matching output and launch options')
+  # The released validator masks allowed fields before its final comparison.
+  # Selection requires separate authorization; the other three are legacy-only.
+  allowed = set(re.findall(r'comparison\.(\w+) = settings_current\.', core))
+  allowed -= {'start_machine', 'autosave_settings', 'full_screen', 'statusbar'}
+  staged = set(re.findall(r'copy->(\w+)', native))
+  if not allowed or staged != allowed:
+    raise RuntimeError(f'Runtime staging differs from host policy: {sorted(allowed ^ staged)}')
+  print(f'settings-release: unmodified {TAG} generators, matching output, launch options '
+        f'and {len(staged)} staged runtime fields')
 
 
 if __name__ == '__main__':

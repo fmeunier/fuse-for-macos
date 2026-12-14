@@ -55,28 +55,33 @@ static int machine_reset(int hard) {
   assert(!rzx_playback && !rzx_recording);
   reset_count++; last_hard = hard; return 0;
 }
-static struct { const char *id; } machine = { "48" }, *machine_current = &machine;
-static struct { const char *start_machine; } settings_current = { "48" };
-static int switches, errors;
-typedef enum { FUSE_HOST_OPERATION_OK, FUSE_HOST_OPERATION_INVALID_ARGUMENT,
-               FUSE_HOST_OPERATION_FAILED } fuse_host_operation_result;
-static fuse_host_operation_result outcome;
 static _Thread_local NSMutableArray *selectionErrors;
 BOOL cocoa_capture_machine_error(const char *message);
-static int fuse_host_select_machine(const char *name) {
+static NSDictionary *pendingEdits;
+static struct { unsigned long generation; int question; } pendingSettings;
+enum { FUSE_HOST_OPERATION_OK, FUSE_HOST_OPERATION_CANCELLED, FUSE_HOST_OPERATION_STALE,
+       FUSE_HOST_OPERATION_NEEDS_RESET, FUSE_HOST_OPERATION_FAILED, WORKER_SETTINGS_SELECT_MACHINE };
+typedef struct { int result; void *actual; int rzx_stop_failed; } worker_settings_outcome;
+static int switches, terminal;
+static worker_settings_outcome worker_settings_reply(void *pending, unsigned long generation,
+                                                    int approve, int busy, int (*stop)(void)) {
+  assert(!busy && generation == pendingSettings.generation);
+  if(!approve) return (worker_settings_outcome){ FUSE_HOST_OPERATION_CANCELLED };
+  if(stop()) return (worker_settings_outcome){ FUSE_HOST_OPERATION_CANCELLED, NULL, 1 };
   assert(!rzx_playback && !rzx_recording);
-  if(outcome == FUSE_HOST_OPERATION_FAILED) {
+  if(terminal) {
     assert(cocoa_capture_machine_error("missing test ROM"));
-    machine_current = NULL; /* No machine access is safe after FAILED. */
+    return (worker_settings_outcome){ FUSE_HOST_OPERATION_FAILED };
   }
-  if(outcome != FUSE_HOST_OPERATION_OK) return outcome;
-  machine.id = name; switches++; return FUSE_HOST_OPERATION_OK;
+  switches++;
+  return (worker_settings_outcome){ FUSE_HOST_OPERATION_OK };
 }
-static void settings_set_string(const char **dst, const char *src) { *dst = src; }
-static void ui_error(ui_error_level severity, const char *message) { errors++; }
-static void ui_error_specific(ui_error_level severity, const char *message) { errors++; }
-@interface TestEmulator : NSObject { @public NSString *machineFailure; }
-- (BOOL)applyMachinePreference;
+static void apply_adapter_edits(NSDictionary *edits) { assert(0); }
+static void cocoa_merge_adapter_values(void *actual, NSDictionary *edits) { assert(0); }
+static NSDictionary *cocoa_preference_values(void *actual) { assert(0); return nil; }
+static void fuse_host_free_settings(void *actual) { assert(0); }
+@interface TestEmulator : NSObject { @public NSString *machineFailure; int isPaused, decisionPending; }
+- (bycopy NSDictionary *)answerSettings:(unsigned long)generation approve:(BOOL)approve;
 - (void)reset;
 - (void)hard_reset;
 @end
@@ -124,23 +129,22 @@ int main(void) {
     assert(rzx_recording && reset_count == 4);
     rzx_recording = 0;
     fail_stop = 0; start_replay();
-    [emulator applyMachinePreference]; assert(rzx_playback && !switches);
-    settings_current.start_machine = "128";
-    [emulator applyMachinePreference]; assert(!rzx_playback && switches == 1);
-    settings_current.start_machine = "48"; rzx_recording = 1; fail_stop = 1;
-    [emulator applyMachinePreference];
-    assert(rzx_recording && switches == 1 && errors == 1);
-    assert(!strcmp(settings_current.start_machine, "128"));
-    fail_stop = 0; rzx_recording = 0;
-    settings_current.start_machine = "unknown";
-    outcome = FUSE_HOST_OPERATION_INVALID_ARGUMENT;
-    assert([emulator applyMachinePreference]);
-    assert(!strcmp(settings_current.start_machine, "128") && errors == 2);
-    settings_current.start_machine = "48";
-    outcome = FUSE_HOST_OPERATION_FAILED;
-    assert(![emulator applyMachinePreference]);
+    emulator->isPaused = 1;
+    pendingSettings.generation = 7;
+    pendingEdits = [@{} copy];
+    [emulator answerSettings:7 approve:NO]; assert(rzx_playback && !switches);
+    pendingEdits = [@{} copy];
+    [emulator answerSettings:7 approve:YES]; assert(!rzx_playback && switches == 1);
+    rzx_recording = 1; fail_stop = 1;
+    pendingEdits = [@{} copy];
+    NSDictionary *reply = [emulator answerSettings:7 approve:YES];
+    assert(rzx_recording && switches == 1 && reply[@"message"]);
+    fail_stop = 0; terminal = 1;
+    pendingEdits = [@{} copy];
+    reply = [emulator answerSettings:7 approve:YES];
+    assert([reply[@"result"] intValue] == FUSE_HOST_OPERATION_FAILED);
     assert([emulator->machineFailure containsString:@"missing test ROM"]);
-    assert(!cocoa_capture_machine_error("unrelated") && errors == 2);
+    assert(!cocoa_capture_machine_error("unrelated"));
     [emulator->machineFailure release];
     [emulator release]; libspectrum_error_function = old; libspectrum_end();
   }
@@ -156,7 +160,8 @@ def main():
   source = (PREFIX + function(ui, 'libspectrum_error\nui_libspectrum_error(') + MIDDLE +
             function(emulator, 'static int\nstop_rzx_before_reset(') + '\n' +
             function(emulator, 'BOOL\ncocoa_capture_machine_error(') + '\n' +
-            function(emulator, '-(BOOL) applyMachinePreference\n') + '\n' +
+            function(emulator, '-(NSDictionary *) finishSettings:') + '\n' +
+            function(emulator, '-(bycopy NSDictionary *) answerSettings:') + '\n' +
             function(emulator, '-(void) reset\n') + '\n' +
             function(emulator, '-(void) hard_reset\n') + SUFFIX)
   deps = ROOT / 'fusepb/build/Fuse.build/DerivedSources/deps'

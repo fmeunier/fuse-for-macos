@@ -34,6 +34,7 @@
 #import "JoystickConfigurationController.h"
 #import "PreferencesBridges.h"
 #import "PreferencesController.h"
+#import "SettingsDraft.h"
 #import "CAMachines.h"
 #import "Joysticks.h"
 #import "HIDJoysticks.h"
@@ -47,16 +48,12 @@
 #include "keyboard.h"
 #include "joystick.h"
 #include "options_cocoa.h"
-#include "periph.h"
-#include "printer.h"
 #include "settings.h"
 #include "settings_cocoa.h"
 #include "sound.h"
 #include "machine.h"
 #include "utils.h"
 #include "ui.h"
-#include "ui/scaler/scaler.h"
-#include "ui/uidisplay.h"
 
 #define NONE 100
 #define PREFERENCES_CONTENT_WIDTH 680
@@ -64,7 +61,9 @@
 @interface PreferencesRootContainerView : NSView
 
 - (void)configureWithController:(NSObject *)controller
-          machineRomsController:(NSArrayController *)machineRomsController;
+          machineRomsController:(NSArrayController *)machineRomsController
+                     draftStore:(NSUserDefaults *)store;
+- (void)endEditingSession;
 - (void)selectPaneWithIdentifier:(NSString *)identifier;
 - (NSSize)preferredPaneSize;
 - (void)schedulePeripheralsWarmup;
@@ -285,21 +284,10 @@ cocoa_machine_rom_file_exists( const char *filename )
 }
 
 BOOL
-cocoa_video_machine_is_timex_enabled( void )
+cocoa_video_machine_is_timex_enabled( const char *machine )
 {
-  NSUserDefaults *defaults;
-  fuse_machine_info *machine_info;
-
-  defaults = [NSUserDefaults standardUserDefaults];
-  machine_info = machine_get_machine_info( [[defaults stringForKey:@"machine"] UTF8String] );
-
+  fuse_machine_info *machine_info = machine_get_machine_info( machine );
   return machine_info && machine_info->timex ? YES : NO;
-}
-
-BOOL
-cocoa_video_machine_is_timex_disabled( void )
-{
-  return cocoa_video_machine_is_timex_enabled() ? NO : YES;
 }
 
 @implementation PreferencesController
@@ -383,7 +371,8 @@ cocoa_video_machine_is_timex_disabled( void )
 
   [[self window] setToolbarStyle:NSWindowToolbarStylePreference];
 
-  selected_tab = [[NSUserDefaults standardUserDefaults] integerForKey:@"preferencestab"];
+  selected_tab = [draft.store integerForKey:@"preferencestab"];
+  if( selected_tab >= toolbar.items.count ) selected_tab = 0;
   item = [[toolbar items] objectAtIndex:selected_tab];
   [toolbar setSelectedItemIdentifier:[item itemIdentifier]];
   [self selectPrefPanel:item];
@@ -438,21 +427,34 @@ cocoa_video_machine_is_timex_disabled( void )
   return [self toolbarItemIdentifiers];
 }
 
+/* The ROM bindings need Machine objects, so construct them on AppKit from
+   a detached record, never the worker's live settings. */
+- (NSMutableArray *)draftROMRows
+{
+  settings_info local = { 0 };
+  cocoa_read_preferences( &local, draft.store );
+  NSMutableArray *rows = settings_set_rom_array( &local );
+  settings_free( &local );
+  return rows;
+}
+
 - (void)showWindow:(id)sender
 {
   machineSelectionFailed = NO;
   [[EmulationSessionController instance] pause];
 
   @try {
-    /* Values in Fuse may have been updated, put them in saved settings */
-    settings_write_config( &settings_current );
+    NSDictionary *snapshot = [[EmulationSessionController instance] settingsSnapshot];
+    if( !snapshot ) return;
+    draft = [[SettingsDraft alloc] initWithValues:snapshot];
+    if( !draft ) return;
 
     if( machineRoms ) {
       [machineRoms release];
       machineRoms = nil;
     }
 
-    machineRoms = settings_set_rom_array( &settings_current );
+    machineRoms = [self draftROMRows];
     [machineRoms retain];
 
     [self configurePreferencesRootContainerView];
@@ -468,12 +470,17 @@ cocoa_video_machine_is_timex_disabled( void )
                                name:NSWindowWillCloseNotification
                              object:[self window]];
 
-    [NSApp runModalForWindow:[self window]];
+    if( [NSApp runModalForWindow:[self window]] == NSModalResponseOK )
+      [self applyDraft];
   } @finally {
     /* Balance our pause even if setup fails before the window opens. */
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                   name:NSWindowWillCloseNotification
                                 object:nil];
+    [preferencesRootContainerView endEditingSession];
+    [draft discard];
+    [draft release];
+    draft = nil;
     /* Leave the modal loop before shutdown can present its final alert. */
     if( machineSelectionFailed ) [[EmulationSessionController instance] stop];
     else [[EmulationSessionController instance] unpause];
@@ -482,8 +489,9 @@ cocoa_video_machine_is_timex_disabled( void )
 
 - (void)fixPhantomTypistMode
 {
-  NSUserDefaults *currentValues = [NSUserDefaults standardUserDefaults];
-  const char *setting = settings_current.phantom_typist_mode;
+  NSUserDefaults *currentValues = draft.store;
+  const char *setting = [[currentValues stringForKey:@"phantomtypistmode"] UTF8String];
+  if( !setting ) setting = "Auto";
   
   if( strcasecmp( setting, "Keyword" ) == 0 ) {
     [currentValues setObject:@"Keyword" forKey:@"phantomtypistmode"];
@@ -506,38 +514,77 @@ cocoa_video_machine_is_timex_disabled( void )
 
 - (void)handleWillClose:(NSNotification *)note
 {
-  [NSApp stopModal];
+  [NSApp stopModalWithCode:NSModalResponseOK];
+}
 
-  [[NSNotificationCenter defaultCenter] removeObserver:self];
+- (NSDictionary *)draftEdits
+{
+  settings_info local = { 0 };
+  cocoa_read_preferences( &local, draft.store );
+  NSDictionary *beforeROMs = cocoa_preference_values( &local );
+  settings_get_rom_array( &local, machineRoms );
+  NSDictionary *normalized = cocoa_preference_values( &local );
+  settings_free( &local );
 
-  int old_bilinear = settings_current.bilinear_filter;
+  NSDictionary *changes = draft.changes;
+  NSMutableDictionary *edits = [NSMutableDictionary dictionary];
+  for( NSString *key in normalized ) {
+    if( changes[key] || ![normalized[key] isEqual:beforeROMs[key]] )
+      edits[key] = normalized[key];
+  }
+  return edits;
+}
 
-  /* Values in shared defaults have been updated, pass them onto Fuse */
-  read_config_file( &settings_current );
-
-  machineSelectionFailed = ![[EmulationSessionController instance] applyMachinePreference];
-  if( machineSelectionFailed ) return;
-
-  // B&W TV status may have changed
-  display_refresh_all();
-
-  if( ( ( current_scaler != scaler_get_type(settings_current.start_scaler_mode) )
-          && !scaler_select_id(settings_current.start_scaler_mode) ) ||
-      old_bilinear != settings_current.bilinear_filter ) {
-    uidisplay_hotswap_gfx_mode();
+- (void)applyDraft
+{
+  NSDictionary *edits = [self draftEdits];
+  if( !edits.count ) return;
+  EmulationSessionController *session = [EmulationSessionController instance];
+  NSDictionary *reply = [session submitSettings:edits];
+  if( [reply[@"result"] intValue] == FUSE_HOST_OPERATION_NEEDS_RESET ) {
+    unsigned long generation = [reply[@"generation"] unsignedLongValue];
+    BOOL approve = NO;
+    @try {
+      NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+      alert.messageText = @"Reset the Spectrum?";
+      alert.informativeText = @"This will discard the running machine’s state and stop any RZX recording or playback. Cancel discards all changes made in Settings.";
+      [alert addButtonWithTitle:@"Cancel"];
+      [alert addButtonWithTitle:@"Reset"];
+      approve = [alert runModal] == NSAlertSecondButtonReturn;
+    } @finally {
+      reply = [session answerSettings:generation approve:approve];
+    }
   }
 
-  settings_get_rom_array( &settings_current, machineRoms );
-
-  joystick_end();
-  joystick_init( NULL );
-
-  periph_posthook();
+  fuse_host_operation_result result = reply ? [reply[@"result"] intValue] : FUSE_HOST_OPERATION_BUSY;
+  if( result == FUSE_HOST_OPERATION_FAILED ) {
+    machineSelectionFailed = YES;
+    return;
+  }
+  NSString *message = reply[@"message"];
+  if( result == FUSE_HOST_OPERATION_CANCELLED && !message ) return;
+  NSDictionary *values = reply[@"values"];
+  if( values ) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    for( NSString *key in edits ) {
+      if( values[key] ) [defaults setObject:values[key] forKey:key];
+    }
+  }
+  if( !message && result == FUSE_HOST_OPERATION_OK && values ) return;
+  NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+  if( result == FUSE_HOST_OPERATION_MEDIA_ERROR )
+    alert.messageText = @"Settings applied, but printer output could not be opened.";
+  else if( result == FUSE_HOST_OPERATION_OK )
+    alert.messageText = values ? @"Settings applied with a warning." : @"Settings applied but could not be read back.";
+  else
+    alert.messageText = @"Could not apply settings.";
+  if( message.length ) alert.informativeText = message;
+  [alert runModal];
 }
 
 - (IBAction)chooseFile:(id)sender
 {
-  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  NSUserDefaults *defaults = draft.store;
 
   char buffer[PATH_MAX+1];
   NSSavePanel *sPanel = [NSSavePanel savePanel];
@@ -563,9 +610,6 @@ cocoa_video_machine_is_timex_disabled( void )
       [defaults setObject:@(buffer) forKey:@"textfile"];
       break;
     }
-    
-    printer_end();
-    printer_init( NULL );
   }
 }
 
@@ -580,7 +624,7 @@ cocoa_video_machine_is_timex_disabled( void )
      modal loop. Settings is already running in the modal panel mode. */
   [[NSRunLoop mainRunLoop] performInModes:@[ NSModalPanelRunLoopMode ] block:^{
     if( [NSApp modalWindow] == [self window] )
-      [joystickConfigurationController showWindow:sender];
+      [joystickConfigurationController showWindow:sender draftStore:draft.store];
   }];
 }
 
@@ -653,7 +697,6 @@ cocoa_video_machine_is_timex_disabled( void )
 {
   NSAlert *alert;
   NSModalResponse response;
-  int error;
   NSMutableArray *newMachineRoms;
   unsigned int i;
 
@@ -666,12 +709,8 @@ cocoa_video_machine_is_timex_disabled( void )
 
   if( response != NSAlertSecondButtonReturn ) return;
 
-  [[NSUserDefaultsController sharedUserDefaultsController] revertToInitialValues:self];
-
-  error = read_config_file( &settings_current );
-  if( error ) ui_error( UI_ERROR_ERROR, "Error resetting preferences" );
-
-  newMachineRoms = settings_set_rom_array( &settings_current );
+  [draft resetToValues:cocoa_preference_values( &settings_default )];
+  newMachineRoms = settings_set_rom_array( &settings_default );
   for( i=0; i<[newMachineRoms count]; i++ ) {
 	[self replaceObjectInMachineRomsAtIndex:i withObject:[newMachineRoms objectAtIndex:i]];
   }
@@ -698,8 +737,7 @@ cocoa_video_machine_is_timex_disabled( void )
   [preferencesRootContainerView selectPaneWithIdentifier:sender];
   [self applyPreferredPaneSize];
 
-  [[NSUserDefaults standardUserDefaults]
-    setObject:@(selected_tag) forKey:@"preferencestab"];
+  [draft.store setObject:@(selected_tag) forKey:@"preferencestab"];
 }
 
 - (void)applyPreferredPaneSize
@@ -738,7 +776,8 @@ cocoa_video_machine_is_timex_disabled( void )
   if( !preferencesRootContainerView ) return;
 
   [preferencesRootContainerView configureWithController:self
-                                  machineRomsController:machineRomsController];
+                                  machineRomsController:machineRomsController
+                                             draftStore:draft.store];
 }
 
 - (unsigned int)countOfMachineRoms

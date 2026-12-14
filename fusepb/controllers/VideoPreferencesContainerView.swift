@@ -7,8 +7,8 @@ private struct VideoFilterOption: Identifiable, Hashable {
   let availableOnTimex: Bool
   let availableOnNonTimex: Bool
 
-  var allowsCurrentMachine: Bool {
-    if videoMachineIsTimexEnabled() {
+  func allows(_ machine: String) -> Bool {
+    if videoMachineIsTimexEnabled(machine) {
       return availableOnTimex
     } else {
       return availableOnNonTimex
@@ -110,7 +110,7 @@ private struct VideoPreferencesView: View {
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!option.allowsCurrentMachine)
+        .disabled(!option.allows(machine))
         .accessibilityLabel(option.title)
         .accessibilityValue(graphicsFilter == option.id ? "Selected" : "Not selected")
       }
@@ -128,12 +128,12 @@ private struct VideoPreferencesView: View {
     let matchingOption = videoFilterOptions.first { $0.id == graphicsFilter }
 
     guard let matchingOption else {
-      graphicsFilter = videoMachineIsTimexEnabled() ? "timextv" : "normal"
+      graphicsFilter = videoMachineIsTimexEnabled(machine) ? "timextv" : "normal"
       return
     }
 
-    if matchingOption.allowsCurrentMachine { return }
+    if matchingOption.allows(machine) { return }
 
-    graphicsFilter = videoMachineIsTimexEnabled() ? "timextv" : "normal"
+    graphicsFilter = videoMachineIsTimexEnabled(machine) ? "timextv" : "normal"
   }
 }

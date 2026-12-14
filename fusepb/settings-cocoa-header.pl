@@ -62,11 +62,26 @@ print << 'CODE';
 #define FUSE_SETTINGS_COCOA_H
 
 #import <Foundation/NSArray.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSUserDefaults.h>
 #import <Foundation/NSString.h>
 
 #include "settings.h"
+#include "fuse-host-settings.h"
 
+/* Worker only. Inputs are borrowed snapshots, not live settings. On success
+   the caller owns *candidate and must use fuse_host_free_settings(). Machine
+   selection is separate; this function does not authorize or apply edits. */
+fuse_host_operation_result cocoa_build_runtime_candidate(
+  const settings_info *baseline, const settings_info *edited,
+  settings_info **candidate );
+
+/* Project a worker-owned record without accessing a preference store.
+   The reverse conversion reads only the caller-supplied store. */
+NSDictionary *cocoa_preference_values( const settings_info *settings );
+void cocoa_merge_runtime_values( settings_info *target, NSDictionary *values );
+void cocoa_merge_adapter_values( settings_info *target, NSDictionary *values );
+int cocoa_read_preferences( settings_info *settings, NSUserDefaults *defaults );
 int read_config_file( settings_info *settings );
 
 /* Main thread only, before loading the application bindings. */
