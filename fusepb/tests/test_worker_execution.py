@@ -4,6 +4,7 @@
 Requires an audio output device. Opens Settings and Debugger windows, then
 quits automatically. The probe is linked only into the temporary Fuse target.
 """
+import argparse
 import os
 from pathlib import Path
 import plistlib
@@ -14,17 +15,17 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def build(folder):
+def build(folder, source='worker_execution.m', compile_flags=(), target_config=''):
   app = folder / 'Deployment/Fuse.app'
   probe = folder / 'probe.o'
   subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-Wall', '-Werror', '-c',
-                  '-mmacosx-version-min=14.4', str(Path(__file__).with_name('worker_execution.m')),
+                  '-mmacosx-version-min=14.4', *compile_flags, str(Path(__file__).with_name(source)),
                   '-o', str(probe)], check=True)
   config = folder / 'probe.xcconfig'
   # cfprefsd can use the signed app's real domain despite CFFIXED_USER_HOME.
   # Opening Settings writes preferences even with autosave disabled.
   domain = f'org.fuse-emulator.worker-test-{uuid.uuid4().hex}'
-  config.write_text(f'PROBE_Fuse = "{probe}"\n'
+  config.write_text(target_config + f'PROBE_Fuse = "{probe}"\n'
                     'OTHER_LDFLAGS = $(inherited) $(PROBE_$(TARGET_NAME))\n'
                     f'PROBE_ID_Fuse = {domain}\n'
                     f'PROBE_ID_FuseThumbnailExtension = {domain}.ThumbnailExtension\n'
@@ -66,27 +67,110 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
       print(output, flush=True)
   if settings_failure and 'execution: terminal Settings failure passed' not in output:
     raise RuntimeError('Missing terminal Settings failure report')
+  if not settings_failure and output.count('execution: dispatching Quit Fuse with debugger key') != 1:
+    raise RuntimeError('Missing Quit Fuse menu action with debugger focused')
   if 'execution: stopped quit passed' not in output:
     raise RuntimeError('Worker execution probe did not complete')
 
 
+def exercise_hooks(executable, folder):
+  env = dict(os.environ, FUSE_TEST_ONESHOT='1')
+  subprocess.run(['python3', str(Path(__file__).with_name('test_core.py')),
+                  '--app', executable.parents[2]], check=True, env=env)
+  for option in ('--help', '--version'):
+    result = subprocess.run([executable, option], cwd=folder, env=env, capture_output=True,
+                            text=True, timeout=20, check=True)
+    if ('The Free Unix Spectrum Emulator (Fuse) version' not in result.stdout or
+        ('--snapshot <filename>' in result.stdout) != (option == '--help') or
+        'host-execution:' in result.stderr):
+      raise RuntimeError(f'{option}: unexpected one-shot output: {result}')
+    print(f'host-hooks: {option} passed', flush=True)
+  # Startup breakpoint commands must still use host execution, not the adapter.
+  command = '--debugger-command=break 0\ncommands 1\nexit 0\ncontinue\nend'
+  result = subprocess.run([executable, '--no-sound', '--no-autosave-settings', '--machine=48',
+                           command], cwd=folder, env=env, capture_output=True,
+                          text=True, timeout=20, check=True)
+  if result.stderr.count('host-execution: launch complete') != 1:
+    raise RuntimeError(f'Debugger hook did not use host startup: {result}')
+  print('host-hooks: breakpoint exit passed', flush=True)
+
+
+def exercise_finder(app, domain, folder, case='normal'):
+  # No emulator arguments: deliver a document to the verified temporary app.
+  fallback = case == 'fallback'
+  for key, value in [('machine', '128' if fallback else '48'), ('sound', '0'), ('autoload', '0'),
+                     ('interface1', '1' if fallback else '0')]:
+    subprocess.run(['defaults', 'write', domain, key, '-string', value], check=True)
+  tape = folder / ('Launch Tape.tap' if case != 'invalid' else 'Unsupported.bin')
+  tape.write_bytes(b'\x03\x00\xff\x42\xbd' if case != 'invalid' else b'unrecognized media')
+  log = folder / ('finder-output-' + case)
+  log.touch()
+  try:
+    subprocess.run(['open', '-n', '-W', '-a', app, '--stderr', log,
+                    '--env', 'FUSE_TEST_FINDER=' + case, tape], check=True, timeout=30)
+    output = log.read_text()
+    print(output, flush=True)
+    if case == 'fatal':
+      if 'host-execution: launch complete' in output or 'execution: first ' in output:
+        raise RuntimeError('Execution started after failed ROM preflight')
+      markers = ('host-execution: preparation failed', 'execution: failed launch without autosave passed')
+    else:
+      markers = ('host-execution: launch complete', 'execution: Finder running before normal quit',
+                 'execution: Finder quit and autosave passed')
+    for marker in markers:
+      if output.count(marker) != 1:
+        raise RuntimeError(f'Finder startup: missing or repeated {marker}')
+    if fallback:
+      for key, expected in [('machine', '128'), ('interface1', '1'), ('rom480', '48.rom')]:
+        value = subprocess.check_output(['defaults', 'read', domain, key], text=True).strip()
+        if value != expected:
+          raise RuntimeError(f'Fallback autosave: {key}={value!r}, expected {expected!r}')
+  finally:
+    register = Path('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+                    'LaunchServices.framework/Support/lsregister')
+    if register.exists():
+      subprocess.run([register, '-u', app], check=False)
+    subprocess.run(['defaults', 'delete', domain], check=False, stderr=subprocess.DEVNULL)
+
+
 def main():
+  parser = argparse.ArgumentParser()
+  parser.add_argument('--host', action='store_true', help='also exercise Finder, ROM fallback and internal hooks')
+  args = parser.parse_args()
   with tempfile.TemporaryDirectory(prefix='fuse-worker-execution-') as directory:
     folder = Path(directory)
     subprocess.run(['python3', str(Path(__file__).with_name('test_initial_draw.py'))], check=True)
-    executable = build(folder)
+    config = ('STARTUP_FLAGS_Fuse = FUSE_COCOA_TRACE_STARTUP=1\n'
+              'GCC_PREPROCESSOR_DEFINITIONS = $(inherited) $(STARTUP_FLAGS_$(TARGET_NAME))\n')
+    executable = build(folder, target_config=config)
     domain = plistlib.loads((executable.parents[1] / 'Info.plist').read_bytes())['CFBundleIdentifier']
     try:
+      if args.host:
+        exercise_hooks(executable, folder)
+        exercise_finder(executable.parents[2], domain, folder)
+        exercise_finder(executable.parents[2], domain, folder, 'invalid')
       for sound in (False, True):
         exercise(executable, sound, folder / ('audio' if sound else 'silent'))
       exercise(executable, False, folder / 'early-break', early_break=True)
-      # The legacy ROM loader can fall back to the bundled default. Remove
-      # that fallback only in the verified temporary probe, on its last run.
+      # Remove bundled fallback banks only inside the verified temporary app.
       rom = executable.parents[1] / 'Resources' / '128-0.rom'
       if not rom.resolve().is_relative_to(folder.resolve()):
         raise RuntimeError('Refusing to remove a ROM outside the test build')
       rom.unlink()
+      if args.host:
+        exercise_finder(executable.parents[2], domain, folder, 'fallback')
       exercise(executable, False, folder / 'settings-failure', settings_failure=True)
+      if args.host:
+        subprocess.run(['defaults', 'delete', domain], check=False, stderr=subprocess.DEVNULL)
+        bank = rom.with_name('48.rom')
+        if not bank.resolve().is_relative_to(folder.resolve()):
+          raise RuntimeError('Refusing to remove a ROM outside the test build')
+        bank.unlink()
+        exercise_finder(executable.parents[2], domain, folder, 'fatal')
+      for case in ('silent', 'audio', 'early-break', 'settings-failure'):
+        output = (folder / case / 'output').read_text()
+        if output.count('host-execution: launch complete') != 1:
+          raise RuntimeError(f'{case}: wrong startup path or repeated launch')
     finally:
       if domain.startswith('org.fuse-emulator.worker-test-'):
         subprocess.run(['defaults', 'delete', domain], check=False, stderr=subprocess.DEVNULL)

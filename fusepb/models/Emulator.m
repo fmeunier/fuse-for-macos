@@ -37,6 +37,7 @@
 #include "fuse-host.h"
 #include "fuse-host-input.h"
 #include "main.h"
+#include "CoreCommands.h"
 #include "if1.h"
 #include "if2.h"
 #include "keyboard.h"
@@ -53,6 +54,9 @@
 #include "rzx.h"
 #include "settings.h"
 #include "settings_cocoa.h"
+#include "HostLifecycle.h"
+#include "HostROMPreflight.h"
+#include "HostStartupQuestions.h"
 #include "WorkerSettings.h"
 #include "ui/scaler/scaler.h"
 #include "ui/uidisplay.h"
@@ -78,42 +82,20 @@
 extern keysyms_map_t unicode_keysyms_map[];
 extern keysyms_map_t recreated_keysyms_map[];
 
-BOOL cocoa_machine_rom_file_exists( const char *filename );
+struct cocoa_parked_startup {
+  cocoa_startup_actions actions;
+  cocoa_startup_dispatch dispatch;
+  BOOL prompt;
+  cocoa_startup_completion completion;
+};
 
-static BOOL
-cocoa_preflight_saved_machine( int argc, char **argv )
+static void
+discard_parked_startup( struct cocoa_parked_startup *startup )
 {
-  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-  NSString *machine_id = [defaults stringForKey:@"machine"];
-  NSArray *slots;
-  int i;
-
-  /* Only the saved choice is subject to this check. Explicit command-line
-     machine selection and snapshot loading retain their core semantics. */
-  for( i = 1; i < argc; i++ ) {
-    if( !strcmp( argv[i], "--" ) ) break;
-    if( !strcmp( argv[i], "--machine" ) ||
-        !strncmp( argv[i], "--machine=", 10 ) ||
-        !strncmp( argv[i], "-m", 2 ) ) return NO;
-  }
-
-  if( !machine_id || [machine_id isEqualToString:@"48"] ) return NO;
-  slots = cocoa_startup_rom_candidates( machine_id, defaults );
-  for( NSArray *candidates in slots ) {
-    BOOL found = NO;
-    for( NSString *path in candidates ) {
-      if( cocoa_machine_rom_file_exists( [path UTF8String] ) ) {
-        found = YES;
-        break;
-      }
-    }
-    if( !found ) {
-      /* Leave a missing 48K ROM to the normal initialization error path. */
-      [defaults setObject:@"48" forKey:@"machine"];
-      return YES;
-    }
-  }
-  return NO;
+  if( !startup ) return;
+  cocoa_discard_startup_actions( &startup->actions );
+  [startup->completion release];
+  free( startup );
 }
 
 @implementation Emulator
@@ -130,6 +112,35 @@ discard_settings_question( void )
   worker_settings_discard( &pendingSettings );
   [pendingEdits release];
   pendingEdits = nil;
+}
+
+-(void) beginHostSessionWithInbox:(NSMutableArray *)inbox receive:(void (^)(NSArray *))receive
+{
+  NSAssert( ![NSThread isMainThread] && !hostDiagnostics && inbox && receive,
+            @"Host session must start once on the owner thread" );
+  hostDiagnostics = [inbox retain];
+  receiveDiagnostics = [receive copy];
+}
+
+/* Exit cannot be predicted by parsing command text: a debugger command can
+   execute other commands. Only commit this projection if exit actually wins. */
+-(NSDictionary *) exitPreferenceSnapshot
+{
+  NSDictionary *values = nil;
+  if( !hostDiagnostics || machineFailure || fuse_exiting ) return nil;
+  if( cocoa_copy_exit_preferences( &values ) != FUSE_HOST_OPERATION_OK ) return nil;
+  return values;
+}
+
+/* A breakpoint command can request exit inside a host turn. At this point
+   1.10.2 has returned to the owner but rejects fuse_host_copy_settings().
+   Take one detached projection, never a per-frame checkpoint or a stale
+   pre-debugger copy. This exception is only for a clean EXITING result. */
+-(void) captureTurnExitPreferences
+{
+  if( hostDiagnostics && !machineFailure && !exitPreferences &&
+      settings_current_is_owned() && settings_current.autosave_settings )
+    exitPreferences = [cocoa_host_preference_values( &settings_current ) retain];
 }
 
 -(void) publishDebuggerStop:(worker_debugger_stop *)stop
@@ -151,9 +162,13 @@ discard_settings_question( void )
   worker_debugger_stop next;
   fuse_host_operation_result parsed, result;
   if( fuse_exiting || !workerDebugger.stopped || generation != workerDebugger.generation ) return;
+  NSDictionary *before = [self exitPreferenceSnapshot];
   result = worker_debugger_command( &workerDebugger, generation, [command UTF8String],
                                     top, &parsed, &next );
-  if( result == FUSE_HOST_OPERATION_EXITING ) return;
+  if( result == FUSE_HOST_OPERATION_EXITING ) {
+    if( !exitPreferences ) exitPreferences = [before retain];
+    return;
+  }
   if( result != FUSE_HOST_OPERATION_OK ) {
     ui_error( UI_ERROR_ERROR, "Could not refresh debugger (status %d)", result );
     return;
@@ -223,6 +238,7 @@ discard_settings_question( void )
     ui_error( UI_ERROR_ERROR, "Cannot continue emulation (run status %d)", result );
     break;
   case FUSE_RUN_EXITING:
+    [self captureTurnExitPreferences];
     fuse_exiting = 1;
     break;
   }
@@ -263,6 +279,76 @@ discard_settings_question( void )
   return instance;
 }
 
+/* connectWithPorts: keeps the provider and resource path alive through shutdown. */
+- (BOOL)prepareHostWithProvider:(cocoa_rom_provider *)provider
+{
+  settings_info host = { 0 };
+  cocoa_rom_preflight report;
+  NSMutableArray *disabled = [NSMutableArray array];
+  fuse_host_resources resources = { provider, cocoa_acquire_rom };
+  int explicitMachine;
+  if( !launchSettings ) return NO;
+  int first = cocoa_parse_launch_options( launchSettings, ac, av, &explicitMachine );
+  if( cocoa_preflight_host_roms( provider, launchSettings, explicitMachine, &host, &report, disabled ) ) {
+    NSString *message = report.missing_bank ?
+      [NSString stringWithFormat:@"Could not load a valid ROM for %s.", report.missing_bank] :
+      @"Could not prepare the selected machine.";
+    cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR, message.UTF8String );
+    settings_free( &host );
+    return NO;
+  }
+  if( report.used_48 || disabled.count ) {
+    /* Preflight changes only this session. Omit these keys from the final
+       write rather than restoring old values over later user edits. */
+    temporaryLaunchKeys = [[NSMutableSet alloc] initWithArray:disabled];
+    NSMutableArray *notices = [NSMutableArray array];
+    if( report.used_48 ) {
+      [temporaryLaunchKeys addObject:@"machine"];
+      [notices addObject:[NSString stringWithFormat:
+        @"The saved machine needs %s. Fuse is using Spectrum 48K for this session.", report.missing_bank]];
+    }
+    if( disabled.count ) [notices addObject:[NSString stringWithFormat:
+      @"Missing ROMs disabled these peripherals for this session: %@.",
+      [NSListFormatter localizedStringByJoiningStrings:disabled]]];
+    cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_WARNING,
+                                [notices componentsJoinedByString:@"\n\n"].UTF8String );
+  }
+  cocoa_startup_actions actions = cocoa_extract_startup_actions( &host );
+  cocoa_startup_dispatch startup = { &actions, host.embed_snapshot, { 0 } };
+  BOOL prompt = host.joy_prompt;
+  BOOL ready = cocoa_prepare_host( &host, &resources, hostDiagnostics ) == FUSE_INIT_READY;
+  settings_free( &host );
+  for( int i = first; ready && i < ac; i++ )
+    ready = cocoa_stage_launch_file( &actions, av[i] ) == FUSE_HOST_OPERATION_OK;
+  if( ready ) {
+    ready = [self parkStartup:&startup prompt:prompt completion:^( fuse_host_operation_result result ) {
+      if( result == FUSE_HOST_OPERATION_MEDIA_ERROR ) {
+        /* Do not retry a partially applied batch. A file error leaves the
+           host usable; FAILED and admission errors must not resume it. */
+        BOOL reported = NO;
+        for( NSDictionary *entry in hostDiagnostics )
+          if( [entry[@"level"] intValue] == FUSE_DIAGNOSTIC_ERROR ) reported = YES;
+        if( !reported ) cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR,
+                                                    "Could not open the requested startup media." );
+      } else if( result != FUSE_HOST_OPERATION_OK && result != FUSE_HOST_OPERATION_CANCELLED ) {
+        if( result != FUSE_HOST_OPERATION_EXITING && !hostDiagnostics.count )
+          cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR,
+                                      "Fuse could not finish starting the emulator." );
+        fuse_exiting = 1;
+        return;
+      }
+      dispatch_async( dispatch_get_main_queue(), ^{
+        [[FuseController singleton] finishHostLaunch];
+#ifdef FUSE_COCOA_TRACE_STARTUP
+        fprintf( stderr, "host-execution: launch complete\n" );
+#endif
+      } );
+    }];
+  }
+  cocoa_discard_startup_actions( &actions );
+  return ready;
+}
+
 -(void) connectWithPorts:(NSArray *)portArray
 {
   NSAutoreleasePool *pool;
@@ -283,24 +369,14 @@ discard_settings_question( void )
     CFRelease( run_loop );
   });
 
-  if( cocoa_preflight_saved_machine( ac, av ) ) {
-    ui_error( UI_ERROR_INFO,
-      "The saved startup machine has missing ROM files. Starting Spectrum 48K instead." );
-  }
+  cocoa_run_core_command_if_requested( ac, av );
 
-  if( cocoa_fuse_init( ac, av ) ) {
-    fprintf( stderr, "%s: error initialising -- giving up!\n", fuse_progname );
-    fuse_exiting = 1;
-    /* Wait for acknowledgement before shutdown can terminate the app. */
-    dispatch_sync( dispatch_get_main_queue(), ^{
-      NSAlert *alert = [[NSAlert alloc] init];
-      [alert setAlertStyle:NSAlertStyleCritical];
-      [alert setMessageText:@"Fuse could not start"];
-      [alert setInformativeText:@"The emulator could not be initialized. Check any preceding error messages for details. Fuse will now quit."];
-      [alert addButtonWithTitle:@"Quit"];
-      [alert runModal];
-      [alert release];
-    });
+  cocoa_rom_provider provider;
+  [self startHostWithProvider:&provider];
+  if( launchSettings ) {
+    settings_free( launchSettings );
+    free( launchSettings );
+    launchSettings = NULL;
   }
 
   /* Initialization time is not a silent-mode execution budget. */
@@ -308,14 +384,72 @@ discard_settings_question( void )
   while( !fuse_exiting ) {
     @autoreleasepool {
       [self serviceWorkerTurn];
+      if( hostDiagnostics.count )
+        cocoa_deliver_host_diagnostics( hostDiagnostics, receiveDiagnostics );
     }
   }
 
   [self stopEmulationTimer];
   [serverConnection invalidate];
+  discard_parked_startup( parkedStartup );
+  parkedStartup = NULL;
   discard_settings_question();
+  [self shutdownHost];
+  [pool release];
+}
 
-  fuse_shutdown();
+- (void)startHostWithProvider:(cocoa_rom_provider *)provider
+{
+  [self beginHostSessionWithInbox:[NSMutableArray array] receive:^(NSArray *batch) {
+    NSMutableOrderedSet *messages = [NSMutableOrderedSet orderedSet];
+    NSAlertStyle style = NSAlertStyleInformational;
+    for( NSDictionary *entry in batch ) {
+      [messages addObject:entry[@"message"]];
+      switch( [entry[@"level"] intValue] ) {
+      case FUSE_DIAGNOSTIC_ERROR: style = NSAlertStyleCritical; break;
+      case FUSE_DIAGNOSTIC_WARNING:
+        if( style != NSAlertStyleCritical ) style = NSAlertStyleWarning;
+        break;
+      }
+    }
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.alertStyle = style;
+    alert.messageText = style == NSAlertStyleCritical ? @"Fuse Error" :
+                        style == NSAlertStyleWarning ? @"Fuse Warning" : @"Fuse";
+    alert.informativeText = [messages.array componentsJoinedByString:@"\n\n"];
+    [alert runModal];
+    [alert release];
+  }];
+  *provider = cocoa_host_rom_provider( NSBundle.mainBundle.resourcePath.fileSystemRepresentation,
+                                       hostDiagnostics );
+  if( ![self prepareHostWithProvider:provider] ) {
+    if( !hostDiagnostics.count )
+      cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR,
+                                  "Could not initialize the emulator." );
+#ifdef FUSE_COCOA_TRACE_STARTUP
+    fprintf( stderr, "host-execution: preparation failed\n" );
+#endif
+    fuse_exiting = 1;
+  }
+}
+
+- (void)shutdownHost
+{
+  NSDictionary *values = machineFailure ? nil : exitPreferences;
+  if( values && temporaryLaunchKeys.count ) {
+    NSMutableDictionary *filtered = [NSMutableDictionary dictionaryWithDictionary:values];
+    [filtered removeObjectsForKeys:temporaryLaunchKeys.allObjects];
+    values = [NSDictionary dictionaryWithDictionary:filtered];
+  }
+  cocoa_shutdown_host( hostDiagnostics, values, receiveDiagnostics );
+  [temporaryLaunchKeys release];
+  temporaryLaunchKeys = nil;
+  [hostDiagnostics release];
+  hostDiagnostics = nil;
+  [receiveDiagnostics release];
+  receiveDiagnostics = nil;
+  [exitPreferences release];
+  exitPreferences = nil;
 
   /* Only the main thread may terminate AppKit. Report completion after
      core shutdown, including for UI-initiated quits. */
@@ -336,14 +470,12 @@ discard_settings_question( void )
   machineFailure = nil;
 
   instance = nil;
-  [pool release];
-
-  return;
 }
 
 -(void) stop
 {
   if( !machineFailure && !decisionPending && !releasePending ) [self pause];
+  if( !exitPreferences ) exitPreferences = [[self exitPreferenceSnapshot] retain];
   fuse_exiting = 1;
 }
 
@@ -356,6 +488,16 @@ discard_settings_question( void )
     self = [super init];
     instance = self;
 
+    NSAssert( [NSThread isMainThread], @"Capture native preferences before starting the worker" );
+    launchSettings = calloc( 1, sizeof( *launchSettings ) );
+    if( launchSettings ) {
+      settings_defaults( launchSettings );
+      if( cocoa_read_preferences( launchSettings, NSUserDefaults.standardUserDefaults ) ) {
+        settings_free( launchSettings );
+        free( launchSettings );
+        launchSettings = NULL;
+      }
+    }
     [self initKeyboard];
   }
 
@@ -569,6 +711,14 @@ stop_rzx_before_reset( void )
 /* Collect only this synchronous selection's errors. Other threads and
    ordinary diagnostics keep their existing presentation. */
 static _Thread_local NSMutableArray *selectionErrors;
+static _Thread_local NSUInteger selectionStart;
+
+static void
+begin_settings_errors( NSArray *inbox )
+{
+  selectionErrors = [NSMutableArray array];
+  selectionStart = inbox.count;
+}
 
 BOOL
 cocoa_capture_machine_error( const char *message )
@@ -584,7 +734,7 @@ cocoa_capture_machine_error( const char *message )
   settings_info *snapshot;
   if( !isPaused || machineFailure || decisionPending || pendingSettings.candidate ) return nil;
   if( fuse_host_copy_settings( &snapshot ) != FUSE_HOST_OPERATION_OK ) return nil;
-  NSDictionary *values = cocoa_preference_values( snapshot );
+  NSDictionary *values = cocoa_host_preference_values( snapshot );
   fuse_host_free_settings( snapshot );
   return values;
 }
@@ -611,6 +761,18 @@ apply_adapter_edits( NSDictionary *edits )
 {
   NSMutableDictionary *reply = [NSMutableDictionary dictionaryWithObject:@(outcome.result)
                                                                   forKey:@"result"];
+  /* The bulk host reports errors through the inbox rather than cocoaerror.
+     Consume only errors from this call; keep unrelated notices for AppKit. */
+  NSUInteger i = selectionStart;
+  while( i < hostDiagnostics.count ) {
+    NSDictionary *entry = hostDiagnostics[i];
+    if( [entry[@"level"] intValue] == FUSE_DIAGNOSTIC_ERROR ) {
+      [selectionErrors addObject:entry[@"message"]];
+      [hostDiagnostics removeObjectAtIndex:i];
+    } else {
+      i++;
+    }
+  }
   NSArray *errors = selectionErrors;
   selectionErrors = nil;
   if( outcome.result == FUSE_HOST_OPERATION_FAILED ) {
@@ -621,9 +783,11 @@ apply_adapter_edits( NSDictionary *edits )
     pendingEdits = [edits copy];
     reply[@"generation"] = @(pendingSettings.generation);
   } else if( outcome.actual ) {
+    /* An accepted explicit edit supersedes a temporary launch override. */
+    for( NSString *key in edits ) [temporaryLaunchKeys removeObject:key];
     apply_adapter_edits( edits );
     cocoa_merge_adapter_values( outcome.actual, edits );
-    reply[@"values"] = cocoa_preference_values( outcome.actual );
+    reply[@"values"] = cocoa_host_preference_values( outcome.actual );
     fuse_host_free_settings( outcome.actual );
   }
   if( errors.count ) reply[@"message"] = [errors componentsJoinedByString:@"\n"];
@@ -636,8 +800,11 @@ apply_adapter_edits( NSDictionary *edits )
   settings_info *edited;
   if( !isPaused || machineFailure || decisionPending || pendingSettings.candidate || !edits ) return nil;
   if( fuse_host_copy_settings( &edited ) != FUSE_HOST_OPERATION_OK ) return nil;
-  cocoa_merge_runtime_values( edited, edits );
-  selectionErrors = [NSMutableArray array];
+  if( cocoa_merge_host_values( edited, edits ) ) {
+    fuse_host_free_settings( edited );
+    return @{ @"result": @(FUSE_HOST_OPERATION_INVALID_ARGUMENT) };
+  }
+  begin_settings_errors( hostDiagnostics );
   worker_settings_outcome outcome = worker_settings_submit( &pendingSettings, &settings_current, edited );
   fuse_host_free_settings( edited );
   /* Machine selection is explicit. For peripheral resets use the proposed
@@ -656,7 +823,7 @@ apply_adapter_edits( NSDictionary *edits )
     return @{ @"result": @(FUSE_HOST_OPERATION_STALE) };
   NSDictionary *edits = [pendingEdits autorelease];
   pendingEdits = nil;
-  selectionErrors = [NSMutableArray array];
+  begin_settings_errors( hostDiagnostics );
   worker_settings_outcome outcome = worker_settings_reply( &pendingSettings, generation,
                                                           approve, decisionPending,
                                                           stop_rzx_before_reset );
@@ -1309,6 +1476,97 @@ apply_adapter_edits( NSDictionary *edits )
 -(void) multifaceRedButton
 {
   multiface_red_button();
+}
+
+@end
+
+@implementation Emulator (HostStartup)
+
+- (BOOL)completeStartupTurn:(fuse_host_operation_result)result
+{
+  struct cocoa_parked_startup *startup = parkedStartup;
+  if( result == FUSE_HOST_OPERATION_NEEDS_DECISION && [self presentParkedStartup] )
+    return NO;
+  BOOL consumed = !startup->actions.pending;
+  parkedStartup = NULL;
+  startup->completion( result );
+  discard_parked_startup( startup );
+  return consumed;
+}
+
+- (void)requestLaunchFiles
+{
+  /* The worker run loop was published on this queue before preparation.
+     Return to it without waiting for AppKit to finish launching. */
+  dispatch_async( dispatch_get_main_queue(), ^{
+    EmulationSessionController *session = [EmulationSessionController instance];
+    if( [session isStopping] ) return;
+    [[FuseController singleton] whenHostLaunchReady:^( NSArray<NSString *> *files ) {
+      [session submitMediaDecision:^BOOL{
+        struct cocoa_parked_startup *startup = parkedStartup;
+        if( !startup || startup->actions.active ) return NO;
+        for( NSString *path in files ) {
+          fuse_host_operation_result result = cocoa_stage_launch_file( &startup->actions,
+                                                                       path.fileSystemRepresentation );
+          if( result == FUSE_HOST_OPERATION_INVALID_ARGUMENT ) {
+            NSString *message = [NSString stringWithFormat:@"Cannot open “%@” on this machine.", path.lastPathComponent];
+            cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR, message.UTF8String );
+            result = FUSE_HOST_OPERATION_MEDIA_ERROR;
+          }
+          if( result != FUSE_HOST_OPERATION_OK ) return [self completeStartupTurn:result];
+        }
+        return [self completeStartupTurn:cocoa_dispatch_startup( &startup->dispatch )];
+      }];
+    }];
+  } );
+}
+
+- (BOOL)presentParkedStartup
+{
+  /* The main queue never borrows the worker's cursor or file strings. */
+  return cocoa_present_startup_question( parkedStartup->dispatch.request, parkedStartup->prompt,
+    ^( fuse_media_decision_id identifier, fuse_open_question question,
+       cocoa_startup_choice choice, NSString *path ) {
+      [[EmulationSessionController instance] submitMediaDecision:^BOOL{
+        struct cocoa_parked_startup *startup = parkedStartup;
+        if( !startup || !cocoa_startup_question_matches( &startup->dispatch, identifier, question ) )
+          return NO;
+        fuse_host_operation_result result = cocoa_consume_startup_reply(
+          &startup->dispatch, identifier, question, choice, path );
+        return [self completeStartupTurn:result];
+      }];
+    } );
+}
+
+- (BOOL)parkStartup:(cocoa_startup_dispatch *)dispatch prompt:(BOOL)prompt
+         completion:(cocoa_startup_completion)completion
+{
+  if( !hostDiagnostics || parkedStartup || decisionPending || fuse_exiting || !completion ||
+      !dispatch || !dispatch->actions || dispatch->actions->error ||
+      dispatch->actions->pending != dispatch->request.id ) return NO;
+  BOOL awaitingFiles = !dispatch->actions->active;
+  if( awaitingFiles ? ( dispatch->actions->cursor || dispatch->request.id ) : !dispatch->request.id )
+    return NO;
+  struct cocoa_parked_startup *startup = calloc( 1, sizeof( *startup ) );
+  if( !startup ) return NO;
+  startup->actions = *dispatch->actions;
+  startup->dispatch = *dispatch;
+  startup->dispatch.actions = &startup->actions;
+  startup->prompt = prompt;
+  startup->completion = [completion copy];
+  parkedStartup = startup;
+  if( !awaitingFiles && ![self presentParkedStartup] ) {
+    parkedStartup = NULL;
+    [startup->completion release];
+    free( startup );
+    return NO;
+  }
+  *dispatch->actions = (cocoa_startup_actions){ 0 };
+  *dispatch = (cocoa_startup_dispatch){ 0 };
+  decisionPending = YES;
+  [self stopEmulationTimer];
+  if( awaitingFiles ) [self requestLaunchFiles];
+  return YES;
 }
 
 @end

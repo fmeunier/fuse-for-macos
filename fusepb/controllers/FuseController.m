@@ -168,12 +168,6 @@ static NSMutableArray *pokFileTypes = nil;
 
 static NSSavePanel *sPanel = nil;
 
-const char* connection_names[] = {
-  "the keyboard",
-  "joystick 1",
-  "joystick 2",
-};
-
 static BOOL
 sparkle_updater_configured()
 {
@@ -247,6 +241,7 @@ static const NSTimeInterval sparkle_updater_start_delay = 0.5;
   } else {
     [super init];
     singleton = self;
+    [self beginHostLaunch];
 
     NSArray *compressedFileTypes = @[@"gz", @"GZ", @"bz2", @"BZ2", @"zip",
                                      @"ZIP"];
@@ -1143,9 +1138,9 @@ save_as_exit:
 
 - (IBAction)quit:(id)sender
 {
-  if( !settings_current.full_screen ) {
-    [[NSApp keyWindow] performClose:self];
-  }
+  /* The emulator window owns confirmation and the pending media check.
+     Closing the debugger instead would continue execution. */
+  [window performClose:self];
   [self releaseCmdKeys:@"q" withCode:QZ_q];
 }
 
@@ -1310,6 +1305,8 @@ save_as_exit:
   [preferencesController release];
   [rollbackController release];
   [sparkleUpdaterController release];
+  [hostLaunchFiles release];
+  [hostLaunchReady release];
   [savePanelAccessoryView release];
   [super dealloc];
 }
@@ -2145,14 +2142,14 @@ save_as_exit:
 
   if( !filename ) return;
 
-  if( utils_read_file( filename, &file ) ) fuse_abort();
-
-  if( libspectrum_identify_file( &type, filename, file.buffer, file.length ) ) {
+  /* A deferred Finder item can disappear while a dialog is open. Let the
+     normal file diagnostics report it and continue the remaining batch. */
+  if( utils_read_file( filename, &file ) ||
+      libspectrum_identify_file( &type, filename, file.buffer, file.length ) ||
+      libspectrum_identify_class( &lsclass, type ) ) {
     utils_close_file( &file );
-    fuse_abort();
+    return;
   }
-
-  if( libspectrum_identify_class( &lsclass, type ) ) fuse_abort();
 
   if( lsclass != LIBSPECTRUM_CLASS_RECORDING ) {
     utils_close_file( &file );
@@ -2160,20 +2157,31 @@ save_as_exit:
     return;
   }
 
-  if( rzx_playback || rzx_recording ) return;
+  if( rzx_playback || rzx_recording ) {
+    utils_close_file( &file );
+    return;
+  }
 
   rzx = libspectrum_rzx_alloc();
 
   libspec_error = libspectrum_rzx_read( rzx, file.buffer, file.length );
   utils_close_file( &file );
-  if( libspec_error != LIBSPECTRUM_ERROR_NONE ) return;
+  if( libspec_error != LIBSPECTRUM_ERROR_NONE ) {
+    libspectrum_rzx_free( rzx );
+    rzx = NULL;
+    return;
+  }
 
   snap = rzx_get_initial_snapshot();
   if( !snap ) {
     /* We need to load an external snapshot. */
     snapshot = cocoaui_openpanel_get_filename( @"Load Replay Snapshot",
                                                snapFileTypes );
-    if( !snapshot ) return;
+    if( !snapshot ) {
+      libspectrum_rzx_free( rzx );
+      rzx = NULL;
+      return;
+    }
 
     [[EmulationSessionController instance] snapOpen:snapshot];
 
@@ -2183,6 +2191,7 @@ save_as_exit:
   [self addRecentSnapshot:filename];
 
   libspectrum_rzx_free( rzx );
+  rzx = NULL;
 
   [[EmulationSessionController instance] rzxStartPlayback:filename];
 
@@ -2487,56 +2496,57 @@ save_as_exit:
 
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs
 {
-  char* joystick_name;
-  char input_names[256] = "";
-  NSString *alertString;
-  NSAlert *alert;
-
   if( !settings_current.joy_prompt ) return UI_CONFIRM_JOYSTICK_NONE;
-  
-  alert = [[NSAlert alloc] init];
+  if( ui_mouse_grabbed ) ui_mouse_grabbed = ui_mouse_release( 1 );
+  [[EmulationSessionController instance] pause];
+  ui_confirm_joystick_t confirm = [self chooseSnapshotJoystick:@(libspectrum_joystick_name( type ))
+                                                       inputs:theInputs];
+  [[EmulationSessionController instance] unpause];
+  return confirm;
+}
+
+/* A host question already parks execution. These presenters must not send
+   synchronous pause or settings requests back to the worker. */
+- (NSString *)chooseMediaSavePath:(NSString *)title types:(NSArray *)types
+{
+  char *filename = cocoaui_savepanel_get_filename( title, types );
+  if( !filename ) return nil;
+  NSString *path = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:filename
+                                                                            length:strlen( filename )];
+  free( filename );
+  return path;
+}
+
+- (NSString *)chooseReplaySnapshot
+{
+  char *filename = cocoaui_openpanel_get_filename( @"Load Replay Snapshot", snapFileTypes );
+  if( !filename ) return nil;
+  NSString *path = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:filename
+                                                                            length:strlen( filename )];
+  free( filename );
+  return path;
+}
+
+- (ui_confirm_joystick_t)chooseSnapshotJoystick:(NSString *)name inputs:(int)theInputs
+{
+  NSAlert *alert = [[NSAlert alloc] init];
   [alert addButtonWithTitle:@"None"];
   [alert addButtonWithTitle:@"Joystick 2"];
   [alert addButtonWithTitle:@"Joystick 1"];
   [alert addButtonWithTitle:@"Keyboard"];
 	
   [alert setMessageText:@"Configure joystick"];
-  joystick_name = strdup( libspectrum_joystick_name( type ) );
-  joystick_name[0] = tolower( joystick_name[0] );
-  if( theInputs ) {
-    int num_inputs = 0;
-    int i = 0;
-    const char* conn_names[3];
-
-    for( i = 0; theInputs>>i; i++ ) {
-      if( ( theInputs>> i ) & 0x01 ) {
-        conn_names[num_inputs++] = connection_names[i];
-      }
-    }
-
-    if( num_inputs >= 1 ) {
-      sprintf(input_names, " connected to %s", conn_names[0]);
-    }
-    if( num_inputs >= 3 ) {
-      sprintf(input_names, "%s, %s", input_names, conn_names[2]);
-    }
-    if( num_inputs >= 2 ) {
-      sprintf(input_names, "%s and %s", input_names, conn_names[1]);
-    }
-  }
-  alertString = [NSString stringWithFormat:@"The snapshot you are loading is configured for a %s joystick%s. Fuse is not currently configured for a %s joystick, would you like to connect the joystick to:", joystick_name, input_names, joystick_name ];
-  free( joystick_name );
-
-  [alert setInformativeText:alertString];
+  NSMutableArray *connections = [NSMutableArray array];
+  if( theInputs & LIBSPECTRUM_JOYSTICK_INPUT_KEYBOARD ) [connections addObject:@"the keyboard"];
+  if( theInputs & LIBSPECTRUM_JOYSTICK_INPUT_JOYSTICK_1 ) [connections addObject:@"joystick 1"];
+  if( theInputs & LIBSPECTRUM_JOYSTICK_INPUT_JOYSTICK_2 ) [connections addObject:@"joystick 2"];
+  NSString *source = connections.count ? [@" connected to " stringByAppendingString:
+    [NSListFormatter localizedStringByJoiningStrings:connections]] : @"";
+  alert.informativeText = [NSString stringWithFormat:
+    @"This snapshot uses a %@ joystick%@. Which input should Fuse connect it to?", name, source];
   [alert setAlertStyle:NSWarningAlertStyle];
 
-  ui_confirm_joystick_t confirm;
-
-  if( ui_mouse_grabbed ) ui_mouse_grabbed = ui_mouse_release( 1 );
-
-  [[EmulationSessionController instance] pause];
-
-  confirm = UI_CONFIRM_JOYSTICK_NONE;
+  ui_confirm_joystick_t confirm = UI_CONFIRM_JOYSTICK_NONE;
 
   switch( [alert runModal] ) {
   case NSAlertFirstButtonReturn:
@@ -2554,9 +2564,6 @@ save_as_exit:
   } 
 
   [alert release];
-
-  [[EmulationSessionController instance] unpause];
-
   return confirm;
 }
 
@@ -2572,6 +2579,13 @@ save_as_exit:
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification
 {
+  applicationLaunched = YES;
+  if( hostLaunchReady ) {
+    void (^receive)(NSArray *) = hostLaunchReady;
+    hostLaunchReady = nil;
+    receive( [self takeHostLaunchFilesEndingCapture:NO] );
+    [receive release];
+  }
   if( sparkleUpdaterController && [NSApp isActive] ) {
     [self performSelector:@selector(startSparkleUpdater)
                withObject:nil
@@ -2622,100 +2636,66 @@ save_as_exit:
   if( exit_code ) exit( exit_code );
 }
 
+- (void)beginHostLaunch
+{
+  NSAssert( [NSThread isMainThread], @"Launch files belong to AppKit" );
+  if( !hostLaunchFiles ) hostLaunchFiles = [[NSMutableArray alloc] init];
+}
+
+- (void)whenHostLaunchReady:(void (^)(NSArray<NSString *> *files))receive
+{
+  NSAssert( [NSThread isMainThread] && !hostLaunchReady, @"One startup handoff per launch" );
+  if( applicationLaunched ) receive( [self takeHostLaunchFilesEndingCapture:NO] );
+  else hostLaunchReady = [receive copy];
+}
+
+- (void)finishHostLaunch
+{
+  /* End capture before opening anything: these are ordinary user opens,
+     not replacements for files already processed by the launch worker. */
+  NSArray *late = [self takeHostLaunchFilesEndingCapture:YES];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  for( NSString *path in late ) {
+    if( [session isStopping] ) break;
+    [session pause];
+    [self addRecentSnapshotWithString:path];
+    [self openFile:path.fileSystemRepresentation];
+    [session unpause];
+  }
+}
+
+- (NSArray<NSString *> *)takeHostLaunchFilesEndingCapture:(BOOL)end
+{
+  NSAssert( [NSThread isMainThread], @"Launch files belong to AppKit" );
+  NSArray *batch = [[hostLaunchFiles copy] autorelease];
+  if( end ) {
+    [hostLaunchFiles release];
+    hostLaunchFiles = nil;
+  } else {
+    [hostLaunchFiles removeAllObjects];
+  }
+  return batch;
+}
+
 - (BOOL)application:(NSApplication *)theApplication openFile:(NSString *)filename
 {
-  utils_file file; libspectrum_id_t type;
-  libspectrum_class_t lsclass;
   char fsrep[PATH_MAX+1];
+  if( !filename.length || ![filename getFileSystemRepresentation:fsrep maxLength:sizeof( fsrep )] )
+    return NO;
 
-  [filename getFileSystemRepresentation:fsrep maxLength:PATH_MAX];
-
-  if ( display_ui_initialised ) {
-    [[EmulationSessionController instance] pause];
-    [self addRecentSnapshot:fsrep];
-    [self openFile:fsrep];
-    [[EmulationSessionController instance] unpause];
-  } else {
-    if( utils_read_file( fsrep, &file ) ) fuse_abort();
-
-    if( libspectrum_identify_file( &type, fsrep, file.buffer, file.length ) ) {
-      utils_close_file( &file );
-      fuse_abort();
-    }
-
-    if( libspectrum_identify_class( &lsclass, type ) ) fuse_abort();
-
-    switch( lsclass ) {
-
-    case LIBSPECTRUM_CLASS_UNKNOWN:
-      fprintf( stderr, "%s: couldn't identify `%s'\n", fuse_progname, fsrep );
-    case LIBSPECTRUM_CLASS_SCREENSHOT:
-      utils_close_file( &file );
-      return NO;
-
-    case LIBSPECTRUM_CLASS_RECORDING:
-      settings_current.playback_file = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_SNAPSHOT:
-      settings_current.snapshot = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_TAPE:
-      settings_current.tape_file = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_DISK_PLUS3:
-      settings_current.plus3disk_file = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_DISK_TRDOS:
-      settings_current.betadisk_file = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_DISK_OPUS:
-      settings_current.opusdisk_file = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_DISK_PLUSD:
-      settings_current.plusddisk_file = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_CARTRIDGE_TIMEX:
-      settings_current.dck_file = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_CARTRIDGE_IF2:
-      settings_current.if2_file = strdup( fsrep );
-      break;
-
-    case LIBSPECTRUM_CLASS_HARDDISK:
-      if( settings_current.zxcf_active ) {
-        settings_current.zxcf_pri_file = strdup( fsrep );
-      } else if( settings_current.zxatasp_active ) {
-        settings_current.zxatasp_master_file = strdup( fsrep );
-      } else if( settings_current.simpleide_active ) {
-        settings_current.simpleide_master_file = strdup( fsrep );
-      } else if( settings_current.divmmc_enabled ) {
-        settings_current.divmmc_file = strdup( fsrep );
-      } else if( settings_current.divide_enabled ) {
-        settings_current.divide_master_file = strdup( fsrep );
-      } else if( settings_current.zxmmc_enabled ) {
-        settings_current.zxmmc_file = strdup( fsrep );
-      } else {
-        /* No IDE interface active, so activate the ZXCF */
-        settings_current.zxcf_active = 1;
-        settings_current.zxcf_pri_file = strdup( fsrep );
-      }
-      break;
-
-    default:
-      fprintf( stderr, "%s: loadFile: unknown class %d!\n",
-               fuse_progname, type );
-    }
-
-    utils_close_file( &file );
+  /* A ready display does not imply that host preparation or its media
+     questions have finished. Defer identification to the owner thread. */
+  if( hostLaunchFiles ) {
+    [hostLaunchFiles addObject:[[filename copy] autorelease]];
+    return YES;
   }
+
+  EmulationSessionController *session = [EmulationSessionController instance];
+  if( [session isStopping] ) return NO;
+  [session pause];
+  [self addRecentSnapshot:fsrep];
+  [self openFile:fsrep];
+  [session unpause];
 
   return YES;
 }

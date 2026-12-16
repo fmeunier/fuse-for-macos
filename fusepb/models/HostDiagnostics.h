@@ -10,7 +10,7 @@ static inline void
 cocoa_copy_host_diagnostic( void *context, fuse_diagnostic_level level,
                             const char *message )
 {
-  NSMutableArray *inbox = (NSMutableArray *)context;
+  NSMutableArray *inbox = (__bridge NSMutableArray *)context;
   NSString *text = [NSString stringWithUTF8String:message];
   if( !text ) text = [NSString stringWithCString:message encoding:NSISOLatin1StringEncoding];
   /* The RZX layer supplies actionable replay guidance separately. */

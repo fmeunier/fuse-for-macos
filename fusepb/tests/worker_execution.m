@@ -6,6 +6,7 @@
 #include <math.h>
 
 extern unsigned int spectrum_get_frame_count( void );
+extern int tape_present( void );
 
 @interface PreferencesController : NSWindowController
 - (void)selectPrefPanel:(NSToolbarItem *)item;
@@ -23,6 +24,9 @@ extern unsigned int spectrum_get_frame_count( void );
 @interface EmulationSessionController : NSObject
 + (instancetype)instance;
 - (void)cocoaBreak;
+- (void)pause;
+- (void)unpause;
+- (NSDictionary *)settingsSnapshot;
 @end
 @interface DebuggerController : NSWindowController
 + (instancetype)singleton;
@@ -37,8 +41,28 @@ static BOOL (*runTurn)(id, SEL, BOOL, unsigned long);
 static unsigned int phase;
 static BOOL audio;
 static BOOL quitting;
-static BOOL earlyBreak, failureProbe;
+static BOOL earlyBreak, failureProbe, finderProbe;
 static int failureStage, failureAlerts;
+static BOOL finderFallback, finderInvalid, finderFatal;
+static unsigned finderAlerts;
+
+static NSModalResponse
+answer_finder_alert( NSAlert *alert, SEL selector )
+{
+  assert( [NSThread isMainThread] && ++finderAlerts == 1 );
+  fprintf( stderr, "execution: Finder diagnostic: %s\n", alert.informativeText.UTF8String );
+  if( finderFatal ) {
+    assert( alert.alertStyle == NSAlertStyleCritical && [alert.informativeText containsString:@"48.rom"] );
+  } else if( finderFallback ) {
+    assert( alert.alertStyle == NSAlertStyleWarning );
+    assert( [alert.informativeText containsString:@"128-0.rom"] );
+    assert( [alert.informativeText containsString:@"interface1"] );
+  } else {
+    assert( finderInvalid && alert.alertStyle == NSAlertStyleCritical );
+    assert( [alert.informativeText containsString:@"Unsupported.bin"] );
+  }
+  return NSAlertFirstButtonReturn;
+}
 
 static NSWindow *
 emulator_window( void )
@@ -263,6 +287,7 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
     previous = hz;
     advanced = count = 0;
   }
+  if( finderProbe ) assert( !!tape_present() == !finderInvalid && !frame );
   if( frame != audio ) return YES;
   assert( frame ? !budget : budget > 0 );
   advanced += spectrum_get_frame_count() - before;
@@ -276,6 +301,20 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
              turns, frame ? "frame" : "budget", frames );
     if( frame ) assert( turns == frames );
     else assert( turns > frames );
+    if( finderProbe ) {
+      phase = 4;
+      quitting = YES;
+      EmulationSessionController *session = [EmulationSessionController instance];
+      [session pause];
+      NSDictionary *active = [session settingsSnapshot];
+      assert( [active[@"machine"] isEqual:@"48"] && ![active[@"interface1"] boolValue] );
+      [session unpause];
+      fprintf( stderr, "execution: Finder running before normal quit\n" );
+      /* Terminate from an AppKit turn, not inside the main dispatch queue:
+         NSTerminateLater needs that queue to deliver emulatorDidFinish. */
+      [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
+      return;
+    }
     if( failureProbe ) {
       phase = 4;
       check_settings_failures();
@@ -286,6 +325,34 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
     else select_machine( phase == 1 ? @"48_ntsc" : @"48" );
   });
   return YES;
+}
+
+static void
+dispatch_quit_menu( NSWindow *debugger )
+{
+  NSMenu *menu = [NSApp.mainMenu itemAtIndex:0].submenu;
+  NSInteger index = -1;
+  for( NSMenuItem *item in menu.itemArray ) {
+    if( [item.keyEquivalent isEqual:@"q"] && item.keyEquivalentModifierMask == NSEventModifierFlagCommand )
+      index = [menu indexOfItem:item];
+  }
+  assert( index >= 0 );
+  quitting = YES;
+  fprintf( stderr, "execution: dispatching Quit Fuse with debugger key\n" );
+  [menu performActionForItemAtIndex:index];
+  assert( debugger.visible );
+}
+
+static void
+quit_from_debugger( NSWindow *debugger )
+{
+  [NSApp activateIgnoringOtherApps:YES];
+  [debugger makeKeyAndOrderFront:nil];
+  [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
+    if( NSApp.keyWindow != debugger ) return;
+    [timer invalidate];
+    dispatch_quit_menu( debugger );
+  }];
 }
 
 static void
@@ -309,8 +376,7 @@ check_panel( NSTimer *timer )
     assert( !window.keyWindow );
     fprintf( stderr, "execution: startup debugger fallback passed\n" );
     [timer invalidate];
-    quitting = YES;
-    [NSApp terminate:nil];
+    quit_from_debugger( panel.window );
     return;
   }
   NSDictionary *display = [panel valueForKey:@"workerDisplay"];
@@ -347,8 +413,7 @@ check_panel( NSTimer *timer )
     [panel debugger_done_continue:nil];
   } else {
     [timer invalidate];
-    quitting = YES;
-    [NSApp terminate:nil];
+    quit_from_debugger( panel.window );
   }
 }
 
@@ -357,6 +422,17 @@ check_panel( NSTimer *timer )
 @implementation WorkerExecutionProbe
 + (void)load
 {
+  /* One-shot hook checks exercise the executable without desktop drivers. */
+  if( getenv( "FUSE_TEST_ONESHOT" ) ) return;
+  const char *finder = getenv( "FUSE_TEST_FINDER" );
+  finderProbe = finder != NULL;
+  if( finderProbe ) {
+    finderFallback = !strcmp( finder, "fallback" );
+    finderInvalid = !strcmp( finder, "invalid" );
+    finderFatal = !strcmp( finder, "fatal" );
+    method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ),
+                              (IMP)answer_finder_alert );
+  }
   audio = getenv( "FUSE_TEST_AUDIO" ) != NULL;
   earlyBreak = getenv( "FUSE_TEST_EARLY_BREAK" ) != NULL;
   failureProbe = getenv( "FUSE_TEST_SETTINGS_FAILURE" ) != NULL;
@@ -367,8 +443,23 @@ check_panel( NSTimer *timer )
   dispatch_async( dispatch_get_main_queue(), ^{
     [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationWillTerminateNotification
       object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if( finderFatal ) {
+          NSDictionary *saved = [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+          assert( !quitting && finderAlerts == 1 && !saved[@"rom480"] && !saved[@"speed"] );
+          fprintf( stderr, "execution: failed launch without autosave passed\n" );
+          return;
+        }
         assert( quitting );
-        fprintf( stderr, "execution: stopped quit passed\n" );
+        if( finderProbe ) {
+          NSDictionary *saved = [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+          assert( finderAlerts == ( finderFallback || finderInvalid ) );
+          assert( [saved[@"machine"] isEqual:( finderFallback ? @"128" : @"48" )] );
+          assert( [saved[@"interface1"] boolValue] == finderFallback );
+          assert( [saved[@"rom480"] isEqual:@"48.rom"] && ![saved[@"sound"] boolValue] );
+          fprintf( stderr, "execution: Finder quit and autosave passed\n" );
+        } else {
+          fprintf( stderr, "execution: stopped quit passed\n" );
+        }
       }];
     [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
       check_panel( timer );

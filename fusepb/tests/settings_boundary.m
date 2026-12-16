@@ -6,6 +6,7 @@
 
 #include <assert.h>
 #include "settings_cocoa.h"
+#include "HostStartupActions.h"
 
 const char *fuse_progname = "settings-boundary";
 static unsigned defaults_calls, controller_calls, worker_accesses;
@@ -56,6 +57,7 @@ report( const char *operation )
 /* Admission and device effects are simulated. Copy, apply, validation and
    ownership use the linked application's implementations. */
 void probe_worker_settings( void );
+void probe_worker_rom( void );
 static fuse_host_operation_result admission = FUSE_HOST_OPERATION_OK;
 
 fuse_host_operation_result
@@ -129,6 +131,52 @@ probe_candidate( void )
 }
 
 static void
+probe_startup_actions( void )
+{
+  settings_info host = { 0 };
+  cocoa_startup_actions actions;
+  const char *argument;
+  size_t executed = 0;
+  settings_defaults( &host );
+#define SET_ACTION( kind, field ) settings_set_string( &host.field, #field );
+  COCOA_STARTUP_FIELDS( SET_ACTION )
+#undef SET_ACTION
+  actions = cocoa_extract_startup_actions( &host );
+  assert( host.autosave_settings && host.start_machine );
+#define CHECK_ACTION( kind, field ) \
+  assert( !host.field && !strcmp( actions.argument[COCOA_START_##kind], #field ) );
+  COCOA_STARTUP_FIELDS( CHECK_ACTION )
+#undef CHECK_ACTION
+  settings_free( &host );
+  assert( actions.ignored[COCOA_START_PLUS3] && actions.ignored[COCOA_START_DOCK] &&
+          actions.ignored[COCOA_START_IF2] && actions.ignored[COCOA_START_RECORD] );
+  while( ( argument = cocoa_begin_startup_action( &actions ) ) ) {
+    assert( !cocoa_begin_startup_action( &actions ) );
+    if( !executed ) assert( !strcmp( argument, "rs232_rx" ) );
+    if( executed == COCOA_START_COUNT - 5 ) assert( !strcmp( argument, "debugger_command" ) );
+    assert( !cocoa_finish_startup_action( &actions, 0, FUSE_HOST_OPERATION_OK, 0 ) );
+    executed++;
+  }
+  assert( executed == COCOA_START_COUNT - 4 && actions.cursor == COCOA_START_COUNT );
+  cocoa_discard_startup_actions( &actions );
+
+  settings_set_string( &host.snapshot, "" );
+  settings_set_string( &host.tape_file, "later.tap" );
+  actions = cocoa_extract_startup_actions( &host );
+  assert( !host.snapshot && !host.tape_file );
+  argument = cocoa_begin_startup_action( &actions );
+  assert( argument && !*argument && actions.cursor == COCOA_START_SNAPSHOT );
+  assert( cocoa_finish_startup_action( &actions, 0, FUSE_HOST_OPERATION_NEEDS_DECISION, 0 ) );
+  assert( !cocoa_finish_startup_action( &actions, 0, FUSE_HOST_OPERATION_NEEDS_DECISION, 7 ) );
+  assert( cocoa_finish_startup_action( &actions, 6, FUSE_HOST_OPERATION_OK, 0 ) );
+  assert( actions.pending == 7 && !cocoa_begin_startup_action( &actions ) );
+  assert( !cocoa_finish_startup_action( &actions, 7, FUSE_HOST_OPERATION_MEDIA_ERROR, 0 ) );
+  assert( !cocoa_begin_startup_action( &actions ) && actions.cursor == COCOA_START_SNAPSHOT );
+  cocoa_discard_startup_actions( &actions );
+  cocoa_discard_startup_actions( &actions );
+}
+
+static void
 probe_worker( void )
 {
   settings_info source = { 0 }, copy = { 0 }, replaced = { 0 };
@@ -137,6 +185,10 @@ probe_worker( void )
   assert( settings_equal( &settings_current, &settings_default ) );
   report( "settings_init_defaults" );
   assert( settings_current_is_owned() );
+  probe_startup_actions();
+  report( "startup actions" );
+  probe_worker_rom();
+  report( "ROM provider" );
   probe_candidate();
   probe_worker_settings();
   report( "runtime transaction" );

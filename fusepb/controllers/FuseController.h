@@ -74,8 +74,20 @@
   SPUStandardUpdaterController *sparkleUpdaterController;
   TapeBrowserController *tapeBrowserController;
   BOOL sparkleUpdaterStarted;
+  NSMutableArray<NSString *> *hostLaunchFiles;
+  BOOL applicationLaunched;
+  void (^hostLaunchReady)(NSArray<NSString *> *);
 }
 + (FuseController *)singleton;
+
+/* Main thread only. Keep collecting late opens until startup actions finish. */
+- (void)beginHostLaunch;
+- (void)whenHostLaunchReady:(void (^)(NSArray<NSString *> *files))receive;
+- (void)finishHostLaunch;
+- (ui_confirm_joystick_t)chooseSnapshotJoystick:(NSString *)name inputs:(int)inputs;
+- (NSString *)chooseReplaySnapshot;
+- (NSString *)chooseMediaSavePath:(NSString *)title types:(NSArray *)types;
+- (NSArray<NSString *> *)takeHostLaunchFilesEndingCapture:(BOOL)end;
 
 - (IBAction)cocoa_break:(id)sender;
 - (IBAction)disk_eject_a:(id)sender;

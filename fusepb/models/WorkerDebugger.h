@@ -72,6 +72,26 @@ worker_debugger_copy_instructions( worker_debugger_stop *stop,
   return FUSE_HOST_OPERATION_OK;
 }
 
+/* Startup commands require a host stop, but must run before the first
+   opcode. Use a private manual stop, not a published debugger generation.
+   The command may itself have continued, stepped or requested exit. */
+static inline fuse_host_operation_result
+worker_debugger_startup_command( const char *command )
+{
+  fuse_host_operation_result result;
+  fuse_run_result turn;
+  if( !command || !*command ) return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
+  result = fuse_host_debugger_break();
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  turn = fuse_run_tstates( 1 );
+  if( turn == FUSE_RUN_EXITING ) return FUSE_HOST_OPERATION_EXITING;
+  if( turn != FUSE_RUN_DEBUGGER_STOPPED ) return FUSE_HOST_OPERATION_NOT_READY;
+  result = fuse_host_debugger_command( command, NULL );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  result = fuse_host_debugger_continue();
+  return result == FUSE_HOST_OPERATION_NOT_READY ? FUSE_HOST_OPERATION_OK : result;
+}
+
 /* A parked scheduler returns to its run loop without entering the core. */
 static inline fuse_run_result
 worker_debugger_turn( const worker_debugger *worker, int frame,

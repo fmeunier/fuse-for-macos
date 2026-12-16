@@ -31,13 +31,14 @@ print <<'CODE';
 #include "options.h"
 #include "settings_cocoa.h"
 
-/* Native preferences precede explicit launch overrides. The first remaining
-   argument belongs to legacy media handling, not the preference store. */
+/* One invocation per launch. Apply arguments to a caller-owned record after
+   preference loading, without acquiring or disposing global core settings.
+   getopt may permute argv; the unconsumed tail belongs to media handling. */
 int
-settings_init( int *first_arg, int argc, char **argv )
+cocoa_parse_launch_options( settings_info *settings, int argc, char **argv,
+                            int *explicit_machine )
 {
-  settings_info *settings = &settings_current;
-  int error, option;
+  int option;
   struct option long_options[] = {
 CODE
 my $next = 256;
@@ -65,12 +66,10 @@ print <<'CODE';
     { 0, 0, 0, 0 }
   };
 
-  settings_init_defaults();
-  error = read_config_file( settings );
-  if( error ) return error;
-
+  *explicit_machine = 0;
   while( ( option = getopt_long( argc, argv, "d:hm:o:p:f:r:s:t:v:g:j:V",
                                  long_options, NULL ) ) != -1 ) {
+    if( option == 'm' ) *explicit_machine = 1;
     switch( option ) {
     case 0: break;
 CODE
@@ -82,7 +81,17 @@ print <<'CODE';
     case '?': break;
     }
   }
-  *first_arg = optind;
+  return optind;
+}
+
+int
+settings_init( int *first_arg, int argc, char **argv )
+{
+  int error, explicit_machine;
+  settings_init_defaults();
+  error = read_config_file( &settings_current );
+  if( error ) return error;
+  *first_arg = cocoa_parse_launch_options( &settings_current, argc, argv, &explicit_machine );
   return 0;
 }
 

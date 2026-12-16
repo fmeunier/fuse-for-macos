@@ -56,6 +56,8 @@ static int machine_reset(int hard) {
   reset_count++; last_hard = hard; return 0;
 }
 static _Thread_local NSMutableArray *selectionErrors;
+static _Thread_local NSUInteger selectionStart;
+enum { FUSE_DIAGNOSTIC_ERROR = 2 };
 BOOL cocoa_capture_machine_error(const char *message);
 static NSDictionary *pendingEdits;
 static struct { unsigned long generation; int question; } pendingSettings;
@@ -78,9 +80,9 @@ static worker_settings_outcome worker_settings_reply(void *pending, unsigned lon
 }
 static void apply_adapter_edits(NSDictionary *edits) { assert(0); }
 static void cocoa_merge_adapter_values(void *actual, NSDictionary *edits) { assert(0); }
-static NSDictionary *cocoa_preference_values(void *actual) { assert(0); return nil; }
+static NSDictionary *cocoa_host_preference_values(void *actual) { assert(0); return nil; }
 static void fuse_host_free_settings(void *actual) { assert(0); }
-@interface TestEmulator : NSObject { @public NSString *machineFailure; int isPaused, decisionPending; }
+@interface TestEmulator : NSObject { @public NSString *machineFailure; NSMutableArray *hostDiagnostics; NSMutableSet *temporaryLaunchKeys; int isPaused, decisionPending; }
 - (bycopy NSDictionary *)answerSettings:(unsigned long)generation approve:(BOOL)approve;
 - (void)reset;
 - (void)hard_reset;
@@ -159,6 +161,7 @@ def main():
   ui = (ROOT / 'fuse/ui.c').read_text()
   source = (PREFIX + function(ui, 'libspectrum_error\nui_libspectrum_error(') + MIDDLE +
             function(emulator, 'static int\nstop_rzx_before_reset(') + '\n' +
+            function(emulator, 'static void\nbegin_settings_errors(') + '\n' +
             function(emulator, 'BOOL\ncocoa_capture_machine_error(') + '\n' +
             function(emulator, '-(NSDictionary *) finishSettings:') + '\n' +
             function(emulator, '-(bycopy NSDictionary *) answerSettings:') + '\n' +

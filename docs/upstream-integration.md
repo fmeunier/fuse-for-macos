@@ -2,6 +2,14 @@
 
 ## Decision and scope
 
+The end state is an **unmodified, vendored Fuse release**, as with libspectrum.
+The Mac wrapper owns Cocoa code, build integration, generated configuration
+and native policy outside the vendor tree. Do not maintain a parallel Mac
+startup path or require patches to each new release. Take generic changes
+through upstream releases. A clean submodule checkout alone is not evidence
+of this goal: build and test the app against a fresh export of the pinned
+tag without overlaying downstream files or rewriting upstream sources.
+
 Release a validated upstream baseline near current HEAD using the normal Fuse
 release process. Integrate that **tagged release**, with matching libspectrum,
 into Fuse for macOS using approximately the current hosting model. Establish an

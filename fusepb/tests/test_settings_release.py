@@ -29,6 +29,17 @@ def main():
       if generated != (PB / target).read_bytes():
         raise RuntimeError(f'{target} does not match the released generator output')
 
+  # Bulk preparation rejects startup requests even for empty strings.
+  tagged = subprocess.check_output(['git', 'show', f'{TAG}:fuse.c'], cwd=FUSE, text=True)
+  actions = (PB / 'models/HostStartupActions.h').read_text()
+  fields = re.findall(r'^  X\( \w+, (\w+) \)', actions, re.MULTILINE)
+  for source in (tagged, (FUSE / 'fuse.c').read_text()):
+    validator = source.split('settings_request_startup_actions( const settings_info *s )', 1)[1].split('\n}', 1)[0]
+    rejected = re.findall(r's->(\w+)', validator)
+    if not rejected or sorted(rejected) != sorted(fields):
+      raise RuntimeError(f'Startup action inventory mismatch: {set(rejected) ^ set(fields)}')
+  print(f'settings-startup: {len(fields)} action fields match release and local bulk validators')
+
   native = generate('--native', 'settings.dat').decode()
   if native != (PB / 'settings.m').read_text():
     raise RuntimeError('Deployment native settings generation is stale')

@@ -83,6 +83,9 @@ void cocoa_merge_runtime_values( settings_info *target, NSDictionary *values );
 void cocoa_merge_adapter_values( settings_info *target, NSDictionary *values );
 int cocoa_read_preferences( settings_info *settings, NSUserDefaults *defaults );
 int read_config_file( settings_info *settings );
+/* Returns the index of the first non-option argument. */
+int cocoa_parse_launch_options( settings_info *settings, int argc, char **argv,
+                                int *explicit_machine );
 
 /* Main thread only, before loading the application bindings. */
 void cocoa_register_defaults( void );
@@ -96,28 +99,28 @@ machineroms_compare( id dict1, id dict2, void *context );
 
 CODE
 
-print << 'CODE';
-/* Startup preflight cannot use Machine objects before machine_init().
-   Generate the same machine/slot relationships directly from settings.dat.
-   Each slot includes the default fallback used by the core ROM loader. */
-static inline NSArray *
-cocoa_startup_rom_candidates( NSString *machine_id, NSUserDefaults *defaults )
-{
-CODE
-
-foreach my $machine ( sort keys %machine_roms ) {
-  print "  if( [machine_id isEqualToString:\@\"$machine\"] ) return \@[\n";
-  foreach my $name ( @{ $machine_roms{$machine} } ) {
-    my $key = $options{$name}->{configfile};
-    my $default = $options{$name}->{default};
-    print "    \@[ [defaults stringForKey:\@\"$key\"] ?: \@\"\", \@$default ],\n";
-  }
-  print "  ];\n";
+# The engine passes only a logical name to acquire_rom. Keep the slot's
+# fallback and size policy alongside its field, not keyed by filename.
+# SP0256 speech data is read directly by uspeech_load_sp0256_rom().
+my %peripheral_size = (
+  beta128 => 0x4000, didaktik80 => 0x3800, uspeech => 0x0800,
+  map { $_ => 0x2000 } qw(interface1 plusd disciple multiface1 multiface128
+                          multiface3 opus speccyboot ttx2000s usource)
+);
+print "#define COCOA_HOST_ROM_SLOTS(X)";
+for my $field ( sort keys %options ) {
+  next if $field eq 'rom_sp0256';
+  my $id = $field =~ s/^rom_//r;
+  my $length = $id =~ /_\d+$/ ? ( $id =~ /^(?:ts)?2068_1$/ ? 0x2000 : 0x4000 )
+                              : $peripheral_size{$id};
+  die "Missing ROM size for $field\n" unless $length;
+  my $alternate = $id eq 'interface1' ? 0x4000 : 0;
+  my $machine = $id =~ /^(.*)_\d+$/ ? qq("$1") : 'NULL';
+  printf " \\\n  X( %s, %s, 0x%04x, 0x%04x, %s )", $field, $options{$field}->{default}, $length, $alternate, $machine;
 }
-print << 'CODE';
-  return nil;
-}
+print "\n\n";
 
+print << 'CODE';
 #endif                          /* #ifndef FUSE_SETTINGS_COCOA_H */
 CODE
 

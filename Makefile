@@ -150,6 +150,18 @@ test-worker-lifecycle:
 test-worker-execution:
 	python3 fusepb/tests/test_worker_execution.py
 
+## Exercise the full worker loop with bulk host startup in a temporary app.
+.PHONY: test-host-execution
+test-host-execution:
+	python3 -B fusepb/tests/test_worker_execution.py --host
+
+## Test ROM resolution and bulk host preparation in an isolated Cocoa app.
+## Requires make fuse first and a logged-in macOS desktop.
+.PHONY: test-host-rom
+test-host-rom:
+	python3 -B fusepb/tests/test_host_rom.py
+	python3 -B fusepb/tests/test_host_rom_engine.py
+
 ## Run released upstream host lifecycle/audio checks in a temporary null-UI build.
 ## Requires make fuse first, Autotools, pkg-config and GLib.
 test-host-reference:

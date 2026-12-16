@@ -33,7 +33,7 @@ static fuse_host_operation_result fuse_host_set_paused(int pause) {
   if(!pause && fail_resume) return FUSE_HOST_OPERATION_FAILED;
   return FUSE_HOST_OPERATION_OK;
 }
-static int fuse_exiting, sound_enabled, turns, polls, errors;
+static int fuse_exiting, sound_enabled, turns, polls, errors, exit_captures;
 #define fuse_emulation_paused core_pauses
 #define UI_ERROR_ERROR 1
 #define ui_error(...) (errors++)
@@ -52,7 +52,7 @@ static int worker_debugger_park(worker_debugger *worker, worker_debugger_stop *s
 @public
   int isPaused;
   BOOL hostPauseOwned, releasePending, decisionPending, audioWaiting;
-  id timer, machineFailure;
+  id timer, machineFailure, exitPreferences;
   CFAbsoluteTime time;
   double timerInterval;
 }
@@ -63,6 +63,8 @@ static int worker_debugger_park(worker_debugger *worker, worker_debugger_stop *s
 @end
 @implementation TestEmulator
 - (id)init { if((self = [super init])) { timer = self; timerInterval = .005; } return self; }
+- (id)exitPreferenceSnapshot { return nil; }
+- (void)captureTurnExitPreferences { exit_captures++; }
 - (void)publishDebuggerStop:(worker_debugger_stop *)stop { assert(*stop); }
 - (void)stopEmulationTimer { stops++; timer = nil; }
 - (void)startEmulationTimer { starts++; timer = self; }
@@ -154,7 +156,7 @@ int main(void) {
       assert(![e runWorkerFrame:YES budget:0] && fuse_exiting);
       assert(![e runWorkerFrame:YES budget:0] && turns == before + 1);
     }
-    assert(errors == 2);
+    assert(errors == 2 && exit_captures == 1);
     fuse_exiting = 0; outcome = FUSE_RUN_NEEDS_DECISION;
     assert(![e runWorkerFrame:YES budget:0]); int before = turns;
     CFRunLoopPerformBlock(CFRunLoopGetCurrent(), kCFRunLoopDefaultMode, ^{

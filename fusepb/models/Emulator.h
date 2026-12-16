@@ -40,8 +40,14 @@ BOOL cocoa_capture_machine_error( const char *message );
   BOOL hostPauseOwned;
   BOOL releasePending;
   BOOL decisionPending;
+  struct cocoa_parked_startup *parkedStartup;
+  struct settings_info *launchSettings;
   BOOL audioWaiting;
   NSString *machineFailure;
+  NSMutableArray *hostDiagnostics;
+  void (^receiveDiagnostics)(NSArray *);
+  NSDictionary *exitPreferences;
+  NSMutableSet *temporaryLaunchKeys;
   NSTimer* timer;
   CFAbsoluteTime time;
   float timerInterval;
@@ -58,6 +64,8 @@ BOOL cocoa_capture_machine_error( const char *message );
 }
 +(Emulator *) instance;
 
+/* Owner thread only, before bulk preparation. Never sent through the proxy. */
+-(void) beginHostSessionWithInbox:(NSMutableArray *)inbox receive:(void (^)(NSArray *))receive;
 -(void) connectWithPorts:(NSArray *)portArray;
 -(void) stop;
 

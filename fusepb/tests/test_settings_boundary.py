@@ -44,6 +44,7 @@ def run_boundary(directory, objects):
                   '-I', DEPS / 'libgcrypt-prefix/include', '-I', DEPS / 'libgpg-error-prefix/include',
                   Path(__file__).with_name('settings_boundary.m'),
                   Path(__file__).with_name('worker_settings.m'),
+                  Path(__file__).with_name('worker_rom.m'),
                   *objects, *libraries, '-liconv', '-lz', '-lbz2',
                   '-framework', 'Cocoa', '-o', binary], check=True)
   result = subprocess.run([binary], cwd=directory, timeout=20,
