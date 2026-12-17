@@ -22,6 +22,7 @@
 */
 
 #import <Cocoa/Cocoa.h>
+#import "LoggingCommand.h"
 
 #include <libspectrum.h>
 
@@ -120,8 +121,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(int) screenshotScrWrite:(const char *)filename;
 -(void) screenshotWrite:(const char *)filename;
 
--(void) profileStart;
--(void) profileFinish:(const char *)filename;
+-(bycopy NSNumber *) performLoggingCommand:(LoggingCommand)command path:(bycopy NSString *)path;
 
 -(void) settingsResetDefaults;
 
@@ -149,8 +149,6 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(int) dckInsert:(const char *)filename;
 -(void) dckEject;
 
--(void) psgStart:(const char *)psgfile;
--(void) psgStop;
 
 -(int) simpleideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit;
 -(int) simpleideCommit:(libspectrum_ide_unit)unit;

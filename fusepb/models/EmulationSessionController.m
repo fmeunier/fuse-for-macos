@@ -346,13 +346,10 @@ overlay_item_state( ui_statusbar_state state )
 {
   [proxy_emulator screenshotWrite:filename];
 }
--(void) profileStart
+-(NSNumber *) performLoggingCommand:(LoggingCommand)command path:(NSString *)path
 {
-  [proxy_emulator profileStart];
-}
--(void) profileFinish:(const char *)filename
-{
-  [proxy_emulator profileFinish:filename];
+  if( [self isStopping] ) return nil;
+  return [proxy_emulator performLoggingCommand:command path:path];
 }
 -(void) settingsResetDefaults
 {
@@ -416,14 +413,6 @@ overlay_item_state( ui_statusbar_state state )
 -(void) dckEject
 {
   [proxy_emulator dckEject];
-}
--(void) psgStart:(const char *)psgfile
-{
-  [proxy_emulator psgStart:psgfile];
-}
--(void) psgStop
-{
-  [proxy_emulator psgStop];
 }
 -(void) movieStartRecording:(const char *)filename
 {

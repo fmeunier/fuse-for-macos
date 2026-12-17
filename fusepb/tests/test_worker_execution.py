@@ -65,6 +65,14 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
       log.seek(0)
       output = log.read()
       print(output, flush=True)
+  if early_break:
+    if 'execution: logging errors and retry while stopped passed' not in output or not (home / 'retry.profile').is_file():
+      raise RuntimeError('Missing logging failure/retry coverage')
+  elif not settings_failure:
+    if not (home / 'AY é.psg').read_bytes().startswith(b'PSG\x1a'):
+      raise RuntimeError('Invalid AY recording')
+    if not (home / 'CPU é.profile').read_text().startswith('0x'):
+      raise RuntimeError('Missing profiler counters')
   if settings_failure and 'execution: terminal Settings failure passed' not in output:
     raise RuntimeError('Missing terminal Settings failure report')
   if not settings_failure and output.count('execution: dispatching Quit Fuse with debugger key') != 1:

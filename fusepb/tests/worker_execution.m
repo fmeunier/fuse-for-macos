@@ -271,6 +271,68 @@ select_machine( NSString *name )
   assert( [[[NSUserDefaults standardUserDefaults] stringForKey:@"machine"] isEqual:name] );
 }
 
+/* Exercise the actual menu targets and distributed-object bridge. Only the
+   save panel's result is substituted, including Cancel and a missing parent. */
+static NSMenuItem *
+logging_item( NSMenu *menu, SEL action )
+{
+  for( NSMenuItem *item in menu.itemArray ) {
+    if( item.action == action ) return item;
+    if( item.submenu ) {
+      NSMenuItem *found = logging_item( item.submenu, action );
+      if( found ) return found;
+    }
+  }
+  return nil;
+}
+
+static NSString *loggingPath;
+static unsigned loggingPanels, loggingErrors;
+
+static void
+logging_action( NSString *name, NSString *leaf, BOOL expectedActive )
+{
+  BOOL psg = [name hasPrefix:@"psg_"];
+  NSMenuItem *start = logging_item( NSApp.mainMenu, NSSelectorFromString( psg ? @"psg_start:" : @"profiler_start:" ) );
+  NSMenuItem *stop = logging_item( NSApp.mainMenu, NSSelectorFromString( psg ? @"psg_stop:" : @"profiler_stop:" ) );
+  assert( start && stop && start.target && start.target == stop.target );
+  NSMenuItem *item = [name hasSuffix:@"start"] ? start : stop;
+  id<NSMenuItemValidation> target = item.target;
+  assert( [target validateMenuItem:item] );
+  loggingPath = leaf ? [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:leaf] : nil;
+  unsigned before = loggingPanels;
+  assert( [NSApp sendAction:item.action to:item.target from:item] );
+  assert( loggingPanels == before + ( psg ? item == start : item == stop ) );
+  assert( [target validateMenuItem:start] == !expectedActive );
+  assert( [target validateMenuItem:stop] == expectedActive );
+}
+
+static void
+install_logging_panel( void )
+{
+  Method method = class_getInstanceMethod( NSClassFromString( @"FuseController" ),
+                                            NSSelectorFromString( @"chooseMediaSavePath:types:" ) );
+  assert( method );
+  method_setImplementation( method, imp_implementationWithBlock(
+    ^NSString *(id target, NSString *title, NSArray *types) {
+      assert( [NSThread isMainThread] );
+      assert( [types isEqual:@[ [title containsString:@"Profile"] ? @"profile" : @"psg" ]] );
+      loggingPanels++;
+      return loggingPath;
+    } ) );
+}
+
+static NSModalResponse
+logging_error( NSAlert *alert, SEL selector )
+{
+  assert( [NSThread isMainThread] && alert.alertStyle == NSAlertStyleCritical );
+  NSString *text = alert.informativeText;
+  if( [text containsString:@"unable to open PSG file"] ) loggingErrors |= 1;
+  if( [text containsString:@"unable to open profile map"] ) loggingErrors |= 2;
+  assert( loggingErrors );
+  return NSAlertFirstButtonReturn;
+}
+
 static BOOL
 observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
 {
@@ -321,6 +383,17 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
       return;
     }
     phase++;
+    if( phase == 1 ) {
+      install_logging_panel();
+      logging_action( @"psg_start", nil, NO );
+      logging_action( @"psg_start", @"AY é.psg", YES );
+      logging_action( @"profiler_start", nil, YES );
+    } else if( phase == 2 ) {
+      logging_action( @"profiler_stop", nil, YES );
+      logging_action( @"profiler_stop", @"CPU é.profile", NO );
+      logging_action( @"psg_stop", nil, NO );
+      fprintf( stderr, "execution: logging menus and cancellation passed\n" );
+    }
     if( phase == 3 ) [[EmulationSessionController instance] cocoaBreak];
     else select_machine( phase == 1 ? @"48_ntsc" : @"48" );
   });
@@ -336,7 +409,10 @@ dispatch_quit_menu( NSWindow *debugger )
     if( [item.keyEquivalent isEqual:@"q"] && item.keyEquivalentModifierMask == NSEventModifierFlagCommand )
       index = [menu indexOfItem:item];
   }
-  assert( index >= 0 );
+  /* Direct dispatch skips the validation normally done when the menu
+     opens. A previous modal panel may have left Quit disabled. */
+  [menu update];
+  assert( index >= 0 && [menu itemAtIndex:index].enabled );
   quitting = YES;
   fprintf( stderr, "execution: dispatching Quit Fuse with debugger key\n" );
   [menu performActionForItemAtIndex:index];
@@ -374,6 +450,22 @@ check_panel( NSTimer *timer )
     }
     if( !window.visible ) return;
     assert( !window.keyWindow );
+    if( phase == 1 ) {
+      phase = 2;
+      install_logging_panel();
+      method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ),
+                                (IMP)logging_error );
+      EmulationSessionController *session = [EmulationSessionController instance];
+      [session pause];
+      logging_action( @"psg_start", @"missing/file.psg", NO );
+      logging_action( @"profiler_start", nil, YES );
+      logging_action( @"profiler_stop", @"missing/file.profile", YES );
+      [session unpause];
+      return;
+    }
+    if( loggingErrors != 3 ) return;
+    logging_action( @"profiler_stop", @"retry.profile", NO );
+    fprintf( stderr, "execution: logging errors and retry while stopped passed\n" );
     fprintf( stderr, "execution: startup debugger fallback passed\n" );
     [timer invalidate];
     quit_from_debugger( panel.window );

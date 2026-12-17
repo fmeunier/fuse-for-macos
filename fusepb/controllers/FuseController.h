@@ -270,8 +270,6 @@
 - (void)ui_menu_activate_media_ide_zxmmc_eject:(NSNumber*)active;
 - (void)ui_menu_activate_recording:(NSNumber*)active;
 - (void)ui_menu_activate_recording_rollback:(NSNumber*)active;
-- (void)ui_menu_activate_ay_logging:(NSNumber*)active;
-- (void)ui_menu_activate_machine_profiler:(NSNumber*)active;
 - (void)ui_menu_activate_tape_record:(NSNumber*)active;
 
 - (void)openFile:(const char *)filename;

@@ -49,8 +49,6 @@
 #include "peripherals/disk/didaktik.h"
 #include "peripherals/multiface.h"
 #include "peripherals/joystick.h"
-#include "profile.h"
-#include "psg.h"
 #include "rzx.h"
 #include "settings.h"
 #include "settings_cocoa.h"
@@ -963,14 +961,44 @@ apply_adapter_edits( NSDictionary *edits )
   screenshot_write( filename );
 }
 
--(void) profileStart
+-(bycopy NSNumber *) performLoggingCommand:(LoggingCommand)command path:(bycopy NSString *)path
 {
-  profile_start();
-}
+  fuse_host_operation_result result;
+  NSUInteger first = hostDiagnostics.count;
+  int active;
+  if( fuse_exiting || machineFailure || decisionPending || pendingSettings.candidate ) return nil;
 
--(void) profileFinish:(const char *)filename
-{
-  profile_finish( filename );
+  switch( command ) {
+  case LoggingStartProfile:
+    result = fuse_host_start_profile();
+    break;
+  case LoggingFinishProfile:
+    result = fuse_host_finish_profile( path.fileSystemRepresentation );
+    break;
+  case LoggingStartPSG:
+    result = fuse_host_start_psg_logging( path.fileSystemRepresentation );
+    if( result == FUSE_HOST_OPERATION_OK ) display_refresh_all();
+    break;
+  case LoggingStopPSG:
+    result = fuse_host_stop_psg_logging();
+    break;
+  default:
+    return nil;
+  }
+
+  /* A failed open keeps profiling active; a later write error ends it.
+     The latter can be silent. Report it once, without retrying the write. */
+  if( result == FUSE_HOST_OPERATION_MEDIA_ERROR && hostDiagnostics.count == first )
+    cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR,
+      command == LoggingFinishProfile ? "Could not save the profile data." :
+                                        "Could not start AY sound recording." );
+
+  if( result != FUSE_HOST_OPERATION_OK && result != FUSE_HOST_OPERATION_MEDIA_ERROR &&
+      result != FUSE_HOST_OPERATION_BUSY && result != FUSE_HOST_OPERATION_INVALID_ARGUMENT )
+    return nil;
+  result = command == LoggingStartProfile || command == LoggingFinishProfile ?
+    fuse_host_copy_profile_state( &active ) : fuse_host_copy_psg_logging( &active );
+  return result == FUSE_HOST_OPERATION_OK ? @(active != 0) : nil;
 }
 
 -(void) settingsResetDefaults
@@ -1101,16 +1129,6 @@ apply_adapter_edits( NSDictionary *edits )
 -(void) dckEject
 {
   dck_eject();
-}
-
--(void) psgStart:(const char *)psgfile
-{
-  psg_start_recording( psgfile );
-}
-
--(void) psgStop
-{
-  psg_stop_recording();
 }
 
 -(int) simpleideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit

@@ -50,7 +50,6 @@
 #include "libspectrum.h"
 #include "movie.h"
 #include "rzx.h"
-#include "psg.h"
 #include "settings.h"
 #include "snapshot.h"
 #include "tape.h"
@@ -124,8 +123,7 @@ static int movieRecordFromSnapshot = 1;
 static int movieStop = 0;
 static int moviePause = 0;
 static int multiface = 0;
-static int recordPsg = 1;
-static int stopPsg = 0;
+static BOOL psgActive;
 static int ideDivideEjectMaster = 0;
 static int ideDivideEjectSlave = 0;
 static int ideSimple8BitEjectMaster = 0;
@@ -143,8 +141,7 @@ static int if1M5Eject = 0;
 static int if1M6Eject = 0;
 static int if1M7Eject = 0;
 static int if1M8Eject = 0;
-static int profileStart = 1;
-static int profileStop = 0;
+static BOOL profileActive;
 static int playTape = 1;
 
 /* True if we were paused via the Machine/Pause menu item */
@@ -839,32 +836,22 @@ error:
 
 - (IBAction)psg_start:(id)sender
 {
-  char *psgfile;
-
-  if( psg_recording ) return;
-
-  [[EmulationSessionController instance] pause];
-
-  psgfile = cocoaui_savepanel_get_filename( @"Start AY Sound Recording", @[@"psg"] );
-  if( !psgfile ) { [[EmulationSessionController instance] unpause]; return; }
-
-  [[EmulationSessionController instance] psgStart:psgfile];
-
-  free( psgfile );
-
-  display_refresh_all();
-
-  ui_menu_activate( UI_MENU_ITEM_AY_LOGGING, 1 );
-
-  [[EmulationSessionController instance] unpause];
+  if( psgActive ) return;
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  NSString *path = [self chooseMediaSavePath:@"Start AY Sound Recording" types:@[@"psg"]];
+  if( path ) {
+    NSNumber *active = [session performLoggingCommand:LoggingStartPSG path:path];
+    if( active ) psgActive = active.boolValue;
+  }
+  [session unpause];
 }
 
 - (IBAction)psg_stop:(id)sender
 {
-  if ( !psg_recording ) return;
-  [[EmulationSessionController instance] psgStop];
-
-  ui_menu_activate( UI_MENU_ITEM_AY_LOGGING, 0 );
+  if( !psgActive ) return;
+  NSNumber *active = [[EmulationSessionController instance] performLoggingCommand:LoggingStopPSG path:nil];
+  if( active ) psgActive = active.boolValue;
 }
 
 - (IBAction)save_as:(id)sender
@@ -936,23 +923,22 @@ save_as_exit:
 
 - (IBAction)profiler_start:(id)sender
 {
-  [[EmulationSessionController instance] profileStart];
+  if( profileActive ) return;
+  NSNumber *active = [[EmulationSessionController instance] performLoggingCommand:LoggingStartProfile path:nil];
+  if( active ) profileActive = active.boolValue;
 }
 
 - (IBAction)profiler_stop:(id)sender
 {
-  char *filename = NULL;
-
-  [[EmulationSessionController instance] pause];
-
-  filename = cocoaui_savepanel_get_filename( @"Save Profile Data As", @[@"profile"] );
-  if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
-
-  [[EmulationSessionController instance] profileFinish:filename];
-
-  free( filename );
-
-  [[EmulationSessionController instance] unpause];
+  if( !profileActive ) return;
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  NSString *path = [self chooseMediaSavePath:@"Save Profile Data As" types:@[@"profile"]];
+  if( path ) {
+    NSNumber *active = [session performLoggingCommand:LoggingFinishProfile path:path];
+    if( active ) profileActive = active.boolValue;
+  }
+  [session unpause];
 }
 
 - (IBAction)save_screen:(id)sender
@@ -1957,18 +1943,6 @@ save_as_exit:
   insert_snap = rollback = rollback_to = [active boolValue];
 }
 
-- (void)ui_menu_activate_ay_logging:(NSNumber*)active
-{
-  recordPsg = ![active boolValue];
-  stopPsg = [active boolValue];
-}
-
-- (void)ui_menu_activate_machine_profiler:(NSNumber*)active
-{
-  profileStart = ![active boolValue];
-  profileStop = [active boolValue];
-}
-
 - (void)ui_menu_activate_tape_record:(NSNumber*)active
 {
   playTape = ![active boolValue];
@@ -1996,13 +1970,13 @@ save_as_exit:
 
   switch( [menuItem tag] ) {
   case 1:
-    return recordPsg == 0 ? NO : YES;
+    return !psgActive;
     break;
   case 2:
     return dockEject == 0 ? NO : YES;
     break;
   case 3:
-    return stopPsg == 0 ? NO : YES;
+    return psgActive;
     break;
   case 6:
     return record == 0 ? NO : YES;
@@ -2039,10 +2013,10 @@ save_as_exit:
       ideDivideEjectSlave ? YES : NO;
     break;
   case 70:
-    return profileStart == 0 ? NO : YES;
+    return !profileActive;
     break;
   case 71:
-    return profileStop == 0 ? NO : YES;
+    return profileActive;
     break;
   case 72:
   case 73:
@@ -3111,7 +3085,9 @@ ui_menu_activate( ui_menu_item item, int active )
     break;
 
   case UI_MENU_ITEM_AY_LOGGING:
-    method = @selector(ui_menu_activate_ay_logging:);
+  case UI_MENU_ITEM_MACHINE_PROFILER:
+    /* The worker returns authoritative state after the command. A queued
+       callback could overwrite a more recent Start or Stop reply. */
     break;
 
   case UI_MENU_ITEM_MEDIA_IDE:
@@ -3239,9 +3215,6 @@ ui_menu_activate( ui_menu_item item, int active )
   case UI_MENU_ITEM_MEDIA_IF1_SNET_UNPLUG:
     break;
 
-  case UI_MENU_ITEM_MACHINE_PROFILER:
-    method = @selector(ui_menu_activate_machine_profiler:);
-    break;
 
   case UI_MENU_ITEM_MEDIA_IDE_DIVIDE:
     method = @selector(ui_menu_activate_media_ide_divide:);

@@ -9,6 +9,7 @@
 #include <assert.h>
 #include "fuse.h"
 #include "main.h"
+#include "fuse-filesystem.h"
 #include "fuse-host-input.h"
 #include "fuse-host-media.h"
 #include "HostLaunchFiles.h"
@@ -32,6 +33,40 @@
 static NSMutableArray *inbox;
 static BOOL shutdown_returned, runtime_error;
 static unsigned startup_errors, terminal_alerts;
+
+static unsigned profile_writes;
+
+static int
+fail_profile_write( compat_fd file, const unsigned char *bytes, size_t length, size_t *written )
+{
+  profile_writes++;
+  if( written ) *written = 0;
+  return 1;
+}
+
+static void
+check_profile_write_failure( void )
+{
+  Emulator *worker = [Emulator instance];
+  compat_file_test_hooks saved, failing;
+  assert( ![NSThread isMainThread] );
+  assert( [[worker performLoggingCommand:LoggingStartProfile path:nil] isEqual:@YES] );
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  /* Duplicate Start is BUSY and must not clear the counters. */
+  assert( [[worker performLoggingCommand:LoggingStartProfile path:nil] isEqual:@YES] );
+  compat_file_test_get_hooks( &saved );
+  failing = saved;
+  failing.write = fail_profile_write;
+  NSUInteger first = inbox.count;
+  assert( !compat_file_test_set_hooks( &failing ) );
+  NSNumber *active = [worker performLoggingCommand:LoggingFinishProfile path:@"partial.profile"];
+  assert( !compat_file_test_set_hooks( &saved ) );
+  assert( [active isEqual:@NO] && profile_writes == 1 );
+  assert( inbox.count == first + 1 && [inbox[first][@"level"] intValue] == FUSE_DIAGNOSTIC_ERROR );
+  assert( [inbox[first][@"message"] containsString:@"profile"] );
+  [inbox removeObjectAtIndex:first];
+  fprintf( stderr, "host-logging: partial profile write stopped once without retry\n" );
+}
 
 static NSModalResponse
 observe_terminal_alert( NSAlert *alert, SEL selector )
@@ -817,6 +852,7 @@ probe_host_rom_init( int argc, char **argv )
       assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
     }
     if( !strcmp( mode, "diagnostics" ) ) {
+      check_profile_write_failure();
       /* Leave the last real runtime diagnostic for the shutdown drain. */
       fuse_open_request request;
       assert( fuse_host_open_file( "missing-probe.tap", &request ) == FUSE_HOST_OPERATION_MEDIA_ERROR );

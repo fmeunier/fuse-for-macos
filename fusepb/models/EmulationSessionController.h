@@ -10,6 +10,7 @@
 #import <Cocoa/Cocoa.h>
 
 #import "DisplayPresenting.h"
+#import "LoggingCommand.h"
 
 #include <libspectrum.h>
 
@@ -90,8 +91,8 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) screenshotScrRead:(const char *)filename;
 -(int) screenshotScrWrite:(const char *)filename;
 -(void) screenshotWrite:(const char *)filename;
--(void) profileStart;
--(void) profileFinish:(const char *)filename;
+/* Returns the observed active state, or nil if it could not be read. */
+-(NSNumber *) performLoggingCommand:(LoggingCommand)command path:(NSString *)path;
 -(void) settingsResetDefaults;
 -(void) fullscreen;
 -(void) joystickToggleKeyboard;
@@ -108,8 +109,6 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) if1MdrWriteProtect:(int)w inDrive:(int)drive;
 -(void) if2Eject;
 -(void) dckEject;
--(void) psgStart:(const char *)psgfile;
--(void) psgStop;
 -(void) movieStartRecording:(const char *)filename;
 -(void) movieTogglePause;
 -(void) movieStop;
