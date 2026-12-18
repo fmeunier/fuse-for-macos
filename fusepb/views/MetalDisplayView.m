@@ -32,7 +32,7 @@
 #define DISK_X 243
 #define DISK_Y 218
 #define MAX_UPDATE_RECT 300
-#define INITIAL_DRAW_LIMIT 8
+#define PRESENTATION_ATTEMPT_LIMIT 8
 
 typedef struct {
   vector_float4 position;
@@ -391,6 +391,35 @@ get_offset( int window_width, int window_height, int image_width,
   }
 }
 
+-(void) requestRedraw
+{
+  [framebuffer_slot_lock lock];
+  redraw_requested = YES;
+  [framebuffer_slot_lock unlock];
+}
+
+/* A resize changes the texture coordinates even if the Spectrum is paused.
+   Leave the request pending while the GPU is still sampling this slot. */
+-(DisplayFramebufferSlot *) beginDraw:(NSUInteger *)generation
+{
+  DisplayFramebufferSlot *slot = nil;
+  [framebuffer_slot_lock lock];
+  if( accepting_framebuffers && latest_slot &&
+      ( latest_slot->state == DISPLAY_FRAMEBUFFER_SLOT_READY ||
+        ( redraw_requested && latest_slot->state == DISPLAY_FRAMEBUFFER_SLOT_WRITABLE ) ) ) {
+    slot = latest_slot;
+    slot->state = DISPLAY_FRAMEBUFFER_SLOT_IN_FLIGHT;
+    if( redraw_requested ) {
+      redraw_generation++;
+      draws_remaining = PRESENTATION_ATTEMPT_LIMIT;
+      redraw_requested = NO;
+    }
+    *generation = publication;
+  }
+  [framebuffer_slot_lock unlock];
+  return slot;
+}
+
 -(void) drawInMTKView:(MTKView *)view
 {
   id <CAMetalDrawable> drawable;
@@ -403,22 +432,8 @@ get_offset( int window_width, int window_height, int image_width,
   DisplayVertices vertices;
   float x_offset = 0.0f;
   float y_offset = 0.0f;
-  NSInteger i;
 
-  [framebuffer_slot_lock lock];
-  drawn_publication = publication;
-  for( i = [framebuffer_slots count] - 1; i >= 0; i-- ) {
-    DisplayFramebufferSlot *candidate = [framebuffer_slots objectAtIndex:i];
-
-    if( candidate->state == DISPLAY_FRAMEBUFFER_SLOT_READY ) {
-      slot = candidate;
-      slot->state = DISPLAY_FRAMEBUFFER_SLOT_IN_FLIGHT;
-      break;
-    }
-  }
-  [framebuffer_slot_lock unlock];
-
-  /* Keep the prior drawable visible until the emulator publishes a frame. */
+  slot = [self beginDraw:&drawn_publication];
   if( !slot ) return;
 
   drawable = [view currentDrawable];
@@ -468,26 +483,27 @@ get_offset( int window_width, int window_height, int image_width,
   [command_buffer commit];
 }
 
-/* A newly ordered window can skip its first drawable. The ROM may not
-   change the screen for another 19 frames. Retry the same slot only
-   after GPU completion, until presentation or a newer publication. */
+/* Metal can skip a drawable at launch or during a full-screen transition.
+   Retry only after GPU completion. A resize can reuse the same publication,
+   so a late presentation must match both the pixels and the geometry. */
 -(void) trackDraw:(id<MTLCommandBuffer>)command_buffer drawable:(id<MTLDrawable>)drawable
              slot:(DisplayFramebufferSlot *)slot publication:(NSUInteger)drawn_publication
 {
   [framebuffer_slot_lock lock];
-  BOOL initial_draw = initial_draws_remaining > 0;
-  if( initial_draw ) initial_draws_remaining--;
+  NSUInteger geometry = redraw_generation;
+  BOOL verify = publication == drawn_publication && draws_remaining > 0;
+  if( verify ) draws_remaining--;
   [in_flight_command_buffers addObject:command_buffer];
   [framebuffer_slot_lock unlock];
 
-  if( initial_draw ) {
+  if( verify ) {
     [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
       if( shown.presentedTime == 0 ) return;
       [framebuffer_slot_lock lock];
       /* Completion may already have queued a retry. Never release a
          newer image, even if the worker has reused this same slot. */
-      if( publication == drawn_publication ) {
-        initial_draws_remaining = 0;
+      if( publication == drawn_publication && geometry == redraw_generation ) {
+        draws_remaining = 0;
         if( slot->state == DISPLAY_FRAMEBUFFER_SLOT_READY )
           slot->state = DISPLAY_FRAMEBUFFER_SLOT_WRITABLE;
       }
@@ -497,7 +513,7 @@ get_offset( int window_width, int window_height, int image_width,
   [command_buffer addCompletedHandler:^(id<MTLCommandBuffer> completed_buffer) {
     [framebuffer_slot_lock lock];
     BOOL retry = accepting_framebuffers && publication == drawn_publication &&
-                 initial_draws_remaining > 0;
+                 geometry == redraw_generation && draws_remaining > 0;
     slot->state = retry ? DISPLAY_FRAMEBUFFER_SLOT_READY : DISPLAY_FRAMEBUFFER_SLOT_WRITABLE;
     [in_flight_command_buffers removeObject:completed_buffer];
     [framebuffer_slot_lock unlock];
@@ -506,6 +522,7 @@ get_offset( int window_width, int window_height, int image_width,
 
 -(void) mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size
 {
+  [self requestRedraw];
 }
 
 -(void) start
@@ -551,15 +568,17 @@ get_offset( int window_width, int window_height, int image_width,
     [framebuffer_slot_lock unlock];
     return NULL;
   }
+  /* Keep the latest pixels intact until the worker publishes a successor.
+     The producer can write outside this lock after acquiring a slot. */
   for( slot in framebuffer_slots ) {
-    if( slot->state == DISPLAY_FRAMEBUFFER_SLOT_WRITABLE ) {
+    if( slot != latest_slot && slot->state == DISPLAY_FRAMEBUFFER_SLOT_WRITABLE ) {
       [framebuffer_slot_lock unlock];
       return &slot->framebuffer;
     }
   }
   [framebuffer_slot_lock unlock];
 
-  /* Drop this frame: all slots are currently sampled by the GPU. */
+  /* Drop this frame: no other slot is free. */
   return NULL;
 }
 
@@ -569,14 +588,15 @@ get_offset( int window_width, int window_height, int image_width,
 
   [framebuffer_slot_lock lock];
   if( accepting_framebuffers ) {
-    /* Only the first published image needs startup retries. */
     publication++;
-    initial_draws_remaining = publication == 1 ? INITIAL_DRAW_LIMIT : 0;
+    draws_remaining = publication == 1 ? PRESENTATION_ATTEMPT_LIMIT : 0;
     for( slot in framebuffer_slots ) {
       if( slot->state == DISPLAY_FRAMEBUFFER_SLOT_READY )
         slot->state = DISPLAY_FRAMEBUFFER_SLOT_WRITABLE;
-      if( &slot->framebuffer == new_framebuffer )
+      if( &slot->framebuffer == new_framebuffer ) {
+        latest_slot = slot;
         slot->state = DISPLAY_FRAMEBUFFER_SLOT_READY;
+      }
     }
   }
   [framebuffer_slot_lock unlock];
@@ -589,6 +609,8 @@ get_offset( int window_width, int window_height, int image_width,
 
   [framebuffer_slot_lock lock];
   accepting_framebuffers = NO;
+  latest_slot = nil;
+  redraw_requested = NO;
   command_buffers = [[in_flight_command_buffers copy] autorelease];
   [framebuffer_slot_lock unlock];
   for( command_buffer in command_buffers ) [command_buffer waitUntilCompleted];

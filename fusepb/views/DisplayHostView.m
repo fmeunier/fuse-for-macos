@@ -152,6 +152,21 @@ typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
   [[EmulationSessionController instance] enterFullscreenMouse];
 }
 
+-(void) requestRedraw
+{
+  [display_presenter requestRedraw];
+}
+
+-(void) windowDidEnterFullScreen:(NSNotification *)notification
+{
+  [self requestRedraw];
+}
+
+-(void) windowDidExitFullScreen:(NSNotification *)notification
+{
+  [self requestRedraw];
+}
+
 -(void) windowWillExitFullScreen:(NSNotification *)notification
 {
   settings_current.full_screen = 0;

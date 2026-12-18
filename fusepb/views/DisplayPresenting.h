@@ -24,6 +24,7 @@
 -(DisplayFramebuffer *) acquireFramebuffer;
 -(void) publishFramebuffer:(DisplayFramebuffer *)framebuffer;
 -(void) removeFramebuffer;
+-(void) requestRedraw;
 -(void) applyOverlayState:(const DisplayOverlayState *)state;
 -(void) setBilinearFilteringEnabled:(BOOL)enabled;
 -(void) zoom:(id)sender;

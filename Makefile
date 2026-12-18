@@ -150,6 +150,11 @@ test-worker-lifecycle:
 test-worker-execution:
 	python3 fusepb/tests/test_worker_execution.py
 
+## Toggle full screen while paused in an isolated app. Requires an unlocked desktop.
+.PHONY: test-fullscreen
+test-fullscreen:
+	python3 -B fusepb/tests/test_worker_execution.py --fullscreen
+
 ## Exercise the full worker loop with bulk host startup in a temporary app.
 .PHONY: test-host-execution
 test-host-execution:

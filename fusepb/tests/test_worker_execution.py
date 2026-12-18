@@ -145,13 +145,44 @@ def exercise_finder(app, domain, folder, case='normal'):
     subprocess.run(['defaults', 'delete', domain], check=False, stderr=subprocess.DEVNULL)
 
 
+def exercise_fullscreen(folder):
+  executable = build(folder, source='fullscreen_execution.m')
+  app = executable.parents[2]
+  domain = plistlib.loads((app / 'Contents/Info.plist').read_bytes())['CFBundleIdentifier']
+  register = Path('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister')
+  try:
+    for extension in (app / 'Contents/PlugIns').glob('*.appex'):
+      identifier = plistlib.loads((extension / 'Contents/Info.plist').read_bytes())['CFBundleIdentifier']
+      if not identifier.startswith(domain + '.'):
+        raise RuntimeError('Refusing to launch with a non-isolated extension')
+    command = [executable, '--no-sound', '--no-autosave-settings', '--no-confirm-actions', '--machine=48']
+    with (folder / 'fullscreen.log').open('w+') as log:
+      try:
+        subprocess.run(command, cwd=folder, timeout=30, check=True, stderr=log)
+      finally:
+        log.seek(0)
+        output = log.read()
+        print(output, flush=True)
+    for mode in ('full', 'window'):
+      if output.count(f'fullscreen: presented {mode} ') != 1:
+        raise RuntimeError(f'Missing paused {mode} presentation')
+  finally:
+    if register.exists():
+      subprocess.run([register, '-u', app], check=False)
+    subprocess.run(['defaults', 'delete', domain], check=False, stderr=subprocess.DEVNULL)
+
+
 def main():
   parser = argparse.ArgumentParser()
-  parser.add_argument('--host', action='store_true', help='also exercise Finder, ROM fallback and internal hooks')
+  mode = parser.add_mutually_exclusive_group()
+  mode.add_argument('--host', action='store_true', help='also exercise Finder, ROM fallback and internal hooks')
+  mode.add_argument('--fullscreen', action='store_true', help='exercise paused full-screen transitions only')
   args = parser.parse_args()
   with tempfile.TemporaryDirectory(prefix='fuse-worker-execution-') as directory:
     folder = Path(directory)
     subprocess.run(['python3', str(Path(__file__).with_name('test_initial_draw.py'))], check=True)
+    if args.fullscreen:
+      return exercise_fullscreen(folder)
     config = ('STARTUP_FLAGS_Fuse = FUSE_COCOA_TRACE_STARTUP=1\n'
               'GCC_PREPROCESSOR_DEFINITIONS = $(inherited) $(STARTUP_FLAGS_$(TARGET_NAME))\n')
     executable = build(folder, target_config=config)

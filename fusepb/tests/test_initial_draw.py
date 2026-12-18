@@ -44,7 +44,9 @@ typedef int DisplayFramebuffer;
   NSLock *framebuffer_slot_lock;
   NSArray *framebuffer_slots;
   NSMutableArray *in_flight_command_buffers;
-  NSUInteger publication, initial_draws_remaining;
+  DisplayFramebufferSlot *latest_slot;
+  BOOL redraw_requested;
+  NSUInteger publication, redraw_generation, draws_remaining;
   BOOL accepting_framebuffers;
 }
 @end
@@ -53,8 +55,8 @@ METHODS
 @end
 
 static Draw *submit(Presenter *p, DisplayFramebufferSlot *slot) {
-  assert(slot->state == DISPLAY_FRAMEBUFFER_SLOT_READY);
-  slot->state = DISPLAY_FRAMEBUFFER_SLOT_IN_FLIGHT;
+  NSUInteger generation;
+  assert([p beginDraw:&generation] == slot && generation == p->publication);
   Draw *draw = [Draw new];
   [p trackDraw:draw drawable:draw slot:slot publication:p->publication];
   return draw;
@@ -71,7 +73,7 @@ int main(void) {
       p->accepting_framebuffers = YES;
       [p publishFramebuffer:&a->framebuffer];
       if (mode == 0) {
-        for (int i = 0; i < INITIAL_DRAW_LIMIT; i++) {
+        for (int i = 0; i < PRESENTATION_ATTEMPT_LIMIT; i++) {
           Draw *draw = submit(p, a);
           draw.present(draw); /* presentedTime == 0: skipped */
           draw.complete(draw);
@@ -96,10 +98,39 @@ int main(void) {
         if (mode == 4) { p->accepting_framebuffers = NO; draw.complete(draw); }
       }
       assert(a->state == DISPLAY_FRAMEBUFFER_SLOT_WRITABLE);
+      NSUInteger generation;
+      assert(![p beginDraw:&generation]); /* No continuous re-render. */
+      if (mode != 4) {
+        assert([p acquireFramebuffer] == &b->framebuffer);
+        NSUInteger published = p->publication;
+        [p requestRedraw]; /* Full-screen entry with no new pixels. */
+        Draw *full = submit(p, a);
+        [p requestRedraw]; /* Exit before GPU completion. */
+        assert(![p beginDraw:&generation]);
+        full.complete(full);
+        Draw *windowed = submit(p, a);
+        windowed.complete(windowed);
+        windowed.present(windowed); /* First windowed presentation skipped. */
+        full.presentedTime = 1;
+        full.present(full); /* Same pixels, obsolete full-screen geometry. */
+        Draw *retry = submit(p, a);
+        retry.presentedTime = 1;
+        retry.present(retry);
+        retry.complete(retry);
+        assert(![p beginDraw:&generation] && p->publication == published);
+        [p requestRedraw];
+        [p publishFramebuffer:&b->framebuffer];
+        assert([p acquireFramebuffer] == &a->framebuffer);
+        Draw *replacement = submit(p, b);
+        replacement.presentedTime = 1;
+        replacement.present(replacement);
+        replacement.complete(replacement);
+        assert(![p beginDraw:&generation]);
+      }
       assert(!p->in_flight_command_buffers.count);
     }
   }
-  puts("initial-draw: passed (retry limit, callback ordering, replacement and shutdown)");
+  puts("initial-draw: passed (startup, static resize, in-flight redraw, replacement and shutdown)");
 }
 '''
 
@@ -108,9 +139,11 @@ def main():
   source = SOURCE.read_text()
   start = source.index('typedef enum {\n  DISPLAY_FRAMEBUFFER_SLOT_WRITABLE')
   types = source[start:source.index('@interface DisplayFramebufferSlot', start)]
-  limit = next(line for line in source.splitlines() if line.startswith('#define INITIAL_DRAW_LIMIT '))
+  limit = next(line for line in source.splitlines() if line.startswith('#define PRESENTATION_ATTEMPT_LIMIT '))
   methods = '\n'.join(method(source, name) for name in
-                      ('-(void) trackDraw:', '-(void) publishFramebuffer:'))
+                      ('-(void) trackDraw:', '-(void) publishFramebuffer:',
+                       '-(DisplayFramebuffer *) acquireFramebuffer',
+                       '-(void) requestRedraw', '-(DisplayFramebufferSlot *) beginDraw:'))
   with tempfile.TemporaryDirectory(prefix='fuse-initial-draw-') as folder:
     path = Path(folder) / 'main.m'
     path.write_text(limit + '\n' + types + HARNESS.replace('METHODS', methods))

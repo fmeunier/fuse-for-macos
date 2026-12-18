@@ -11,6 +11,8 @@
 
 #import "DisplayPresenting.h"
 
+@class DisplayFramebufferSlot;
+
 @interface MetalDisplayView : MTKView <DisplayPresenting, MTKViewDelegate>
 {
   id <MTLCommandQueue> command_queue;
@@ -20,9 +22,12 @@
   NSMutableArray *framebuffer_slots;
   NSMutableArray *in_flight_command_buffers;
   NSLock *framebuffer_slot_lock;
-  /* Protected by framebuffer_slot_lock. */
+  /* Protected by framebuffer_slot_lock. The ring owns the latest slot. */
+  DisplayFramebufferSlot *latest_slot;
+  BOOL redraw_requested;
   NSUInteger publication;
-  NSUInteger initial_draws_remaining;
+  NSUInteger redraw_generation;
+  NSUInteger draws_remaining;
   id <MTLTexture> red_cassette;
   id <MTLTexture> green_cassette;
   id <MTLTexture> red_mdr;
