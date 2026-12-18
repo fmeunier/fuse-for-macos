@@ -149,13 +149,13 @@ typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
 -(void) windowWillEnterFullScreen:(NSNotification *)notification
 {
   settings_current.full_screen = 1;
-  if( !ui_mouse_grabbed ) ui_mouse_grabbed = ui_mouse_grab( 0 );
+  [[EmulationSessionController instance] enterFullscreenMouse];
 }
 
 -(void) windowWillExitFullScreen:(NSNotification *)notification
 {
   settings_current.full_screen = 0;
-  if( ui_mouse_grabbed ) ui_mouse_grabbed = ui_mouse_release( 0 );
+  [[EmulationSessionController instance] releaseMouse];
 }
 
 -(BOOL) validateMenuItem:(NSMenuItem *)menu_item
@@ -176,6 +176,16 @@ typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
 -(void) mouseMoved:(NSEvent *)event
 {
   [[EmulationSessionController instance] mouseMoved:event];
+}
+
+-(void) mouseDragged:(NSEvent *)event
+{
+  [self mouseMoved:event];
+}
+
+-(void) rightMouseDragged:(NSEvent *)event
+{
+  [self mouseMoved:event];
 }
 
 -(void) mouseDown:(NSEvent *)event
@@ -241,6 +251,11 @@ typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
   [[EmulationSessionController instance] stop];
   /* The session keeps this view alive and shuts down the presenter once
      the emulator has finished using its framebuffers. */
+}
+
+-(void) windowDidBecomeKey:(NSNotification *)notification
+{
+  [[EmulationSessionController instance] keyboardFocusGained];
 }
 
 -(void) windowDidResignKey:(NSNotification *)notification

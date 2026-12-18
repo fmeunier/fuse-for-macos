@@ -8,6 +8,8 @@
 
 extern unsigned int spectrum_get_frame_count( void );
 extern int tape_present( void );
+extern unsigned char keyboard_return_values[8];
+extern unsigned char readport_internal( unsigned short port );
 extern int fuse_host_add_custom_pok_trainer( size_t bank, size_t address, int value );
 
 @interface PreferencesController : NSWindowController
@@ -34,6 +36,17 @@ extern int fuse_host_add_custom_pok_trainer( size_t bank, size_t address, int va
 @interface EmulationSessionController : NSObject
 + (instancetype)instance;
 - (void)cocoaBreak;
+- (void)keyDown:(NSEvent *)event;
+- (void)keyUp:(NSEvent *)event;
+- (void)mouseMoved:(NSEvent *)event;
+- (void)mouseDown:(NSEvent *)event;
+- (void)mouseUp:(NSEvent *)event;
+- (void)rightMouseDown:(NSEvent *)event;
+- (void)otherMouseDown:(NSEvent *)event;
+- (void)otherMouseUp:(NSEvent *)event;
+- (void)enterFullscreenMouse;
+- (void)releaseMouse;
+- (void)setMouseEnabled:(BOOL)enabled;
 - (void)pause;
 - (void)unpause;
 - (NSDictionary *)settingsSnapshot;
@@ -457,6 +470,92 @@ quit_from_debugger( NSWindow *debugger )
   }];
 }
 
+/* Observe matrix bytes on the owner through a temporary synchronous probe.
+   The actual key events still follow the native one-way session methods. */
+static void
+check_keyboard_bridge( EmulationSessionController *session )
+{
+  Method method = class_getInstanceMethod( NSClassFromString( @"Emulator" ), @selector(machineSnapshot) );
+  IMP probe = imp_implementationWithBlock( ^NSDictionary *(id worker) {
+    assert( !NSThread.isMainThread );
+    return @{ @"matrix": [NSData dataWithBytes:keyboard_return_values length:8],
+              @"buttons": @(readport_internal( 0xfadf ) & 3),
+              @"x": @(readport_internal( 0xfbdf )), @"y": @(readport_internal( 0xffdf )),
+              @"focused": [worker valueForKey:@"joystickFocused"] };
+  } );
+  IMP original = method_setImplementation( method, probe );
+  NSWindow *display = emulator_window();
+  [display.delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:display]];
+  assert( [[session machineSnapshot][@"focused"] boolValue] );
+  [display.delegate windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:display]];
+  NSDictionary *resigned = [session machineSnapshot];
+  assert( ![resigned[@"focused"] boolValue] );
+  NSData *clear = resigned[@"matrix"];
+  [display.delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:display]];
+  for( int repeat = 1; repeat >= 0; repeat-- ) {
+    NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+      timestamp:0 windowNumber:0 context:nil characters:@"s" charactersIgnoringModifiers:@"s"
+      isARepeat:repeat keyCode:1];
+    [session keyDown:key];
+    assert( [[session machineSnapshot][@"matrix"] isEqual:clear] == repeat );
+  }
+  [session keyUp:[NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:0
+    timestamp:0 windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:1]];
+  assert( [[session machineSnapshot][@"matrix"] isEqual:clear] );
+  [session mouseDown:nil];
+  assert( !display.acceptsMouseMovedEvents );
+  [session mouseUp:nil];
+  assert( display.acceptsMouseMovedEvents );
+  NSDictionary *start = [session machineSnapshot];
+  assert( [start[@"buttons"] intValue] == 3 );
+  [session mouseDown:nil];
+  assert( [[session machineSnapshot][@"buttons"] intValue] == 1 );
+  [session rightMouseDown:nil];
+  assert( ![[session machineSnapshot][@"buttons"] intValue] );
+  CGEventRef move = CGEventCreateMouseEvent( NULL, kCGEventMouseMoved, CGPointZero, kCGMouseButtonLeft );
+  CGEventSetIntegerValueField( move, kCGMouseEventDeltaX, 300 );
+  CGEventSetIntegerValueField( move, kCGMouseEventDeltaY, 13 );
+  NSEvent *motion = [NSEvent eventWithCGEvent:move];
+  CFRelease( move );
+  [session mouseMoved:motion];
+  NSDictionary *moved = [session machineSnapshot];
+  assert( [moved[@"x"] intValue] == (unsigned char)( [start[@"x"] intValue] + 128 ) );
+  assert( [moved[@"y"] intValue] == (unsigned char)( [start[@"y"] intValue] - 13 ) );
+  [session keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+    timestamp:0 windowNumber:0 context:nil characters:@"\033" charactersIgnoringModifiers:@"\033" isARepeat:NO keyCode:53]];
+  NSDictionary *after = [session machineSnapshot];
+  assert( !display.acceptsMouseMovedEvents && [after[@"matrix"] isEqual:clear] );
+  assert( [after[@"buttons"] intValue] == 3 );
+  [session mouseUp:nil];
+  [session mouseMoved:motion];
+  assert( !display.acceptsMouseMovedEvents && [[session machineSnapshot][@"x"] isEqual:moved[@"x"]] );
+  [session keyUp:[NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:0
+    timestamp:0 windowNumber:0 context:nil characters:@"\033" charactersIgnoringModifiers:@"\033" isARepeat:NO keyCode:53]];
+  assert( [[session machineSnapshot][@"matrix"] isEqual:clear] );
+  [session enterFullscreenMouse];
+  [session enterFullscreenMouse];
+  assert( display.acceptsMouseMovedEvents );
+  [session otherMouseDown:nil];
+  [session otherMouseUp:nil];
+  assert( !display.acceptsMouseMovedEvents );
+  [session setMouseEnabled:NO];
+  [session mouseDown:nil];
+  [session mouseUp:nil];
+  assert( !display.acceptsMouseMovedEvents );
+  [session setMouseEnabled:YES];
+  [session mouseDown:nil];
+  [session mouseUp:nil];
+  assert( display.acceptsMouseMovedEvents );
+  [session rightMouseDown:nil];
+  [display.delegate windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:display]];
+  assert( !display.acceptsMouseMovedEvents && [[session machineSnapshot][@"buttons"] intValue] == 3 );
+  [session releaseMouse];
+  fprintf( stderr, "execution: native mouse capture and release passed\n" );
+  method_setImplementation( method, original );
+  imp_removeBlock( probe );
+  fprintf( stderr, "execution: gamepad focus, keyboard repeat, paired release and captured Escape passed\n" );
+}
+
 static NSData *heldMemory;
 
 static void
@@ -465,6 +564,7 @@ check_memory_browser( void )
   EmulationSessionController *session = [EmulationSessionController instance];
   assert( ![session mappedMemorySnapshot] );
   [session pause];
+  check_keyboard_bridge( session );
   heldMemory = [session mappedMemorySnapshot];
   assert( heldMemory.length == 65536 );
   const unsigned char *bytes = heldMemory.bytes;

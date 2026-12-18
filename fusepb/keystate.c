@@ -25,158 +25,68 @@
 
 */
 
-#include <stdio.h>
+#include <config.h>
 
-#include "input.h"
-#include "keyboard.h"
 #include "keystate.h"
 #include "settings.h"
 
-enum states {
-  NONE,
-  NORMAL,
-  SPECIAL,
-  MAX_STATES
-} current_state = NONE;
-
-static void action_sNONE_ePRESS_NORMAL( input_key );
-static void action_sNONE_ePRESS_SPECIAL( input_key );
-static void action_sNORMAL_ePRESS_NORMAL( input_key );
-static void action_sNORMAL_eRELEASE_NORMAL( input_key );
-static void action_sSPECIAL_ePRESS_NORMAL( input_key );
-static void action_sSPECIAL_ePRESS_SPECIAL( input_key );
-static void action_sSPECIAL_eRELEASE_SPECIAL( input_key );
-static void action_ignore( input_key );
-
-void (*const state_table[MAX_STATES][MAX_EVENTS]) (input_key keysym) = {
-
-  { action_sNONE_ePRESS_NORMAL, action_ignore, action_sNONE_ePRESS_SPECIAL,
-    action_ignore }, /* procedures for state NONE */
-
-  { action_sNORMAL_ePRESS_NORMAL, action_sNORMAL_eRELEASE_NORMAL,
-    action_ignore, action_ignore }, /* procedures for state NORMAL */
-
-  { action_sSPECIAL_ePRESS_NORMAL, action_ignore,
-    action_sSPECIAL_ePRESS_SPECIAL,
-    action_sSPECIAL_eRELEASE_SPECIAL }, /* procedures for state SPECIAL */
-
-};
-
 static input_key current_special;
-static int normal_count = 0;
+static int normal_count;
 
-static void
-press_key( input_key keysym )
-{
-  input_event_t fuse_event;
-  fuse_event.type = INPUT_EVENT_KEYPRESS;
-  fuse_event.types.key.native_key = keysym;
-  fuse_event.types.key.spectrum_key = keysym;
-  input_event( &fuse_event );
-}
-
-static void
-release_key( input_key keysym )
-{
-  input_event_t fuse_event;
-  fuse_event.type = INPUT_EVENT_KEYRELEASE;
-  fuse_event.types.key.native_key = keysym;
-  fuse_event.types.key.spectrum_key = keysym;
-  input_event( &fuse_event );
-}
-
-void action_ignore( input_key keysym ) {}
-
-void
-action_sNONE_ePRESS_NORMAL( input_key keysym )
-{
-  normal_count++;
-  press_key(keysym);
-  current_state = NORMAL;
-}
-
-void
-action_sNONE_ePRESS_SPECIAL( input_key keysym )
-{
-  current_special = keysym;
-  /* override caps and symbol shifts if the user is pressing a special key that
-   * may require specific settings of these
-   */
-  keyboard_release( KEYBOARD_Caps );
-  keyboard_release( KEYBOARD_Symbol );
-  press_key(keysym);
-  current_state = SPECIAL;
-}
-
-void
-action_sNORMAL_ePRESS_NORMAL( input_key keysym )
-{
-  normal_count++;
-  // track depth, increment no of pressed NORMALs
-  press_key(keysym);
-}
-
-void
-action_sNORMAL_eRELEASE_NORMAL( input_key keysym )
-{
-  if( normal_count > 0 )
-    normal_count--;
-  // track depth, if depth is 0 switch back to NONE
-  if( !normal_count ) current_state = NONE;
-  release_key(keysym);
-}
-
-void
-action_sSPECIAL_ePRESS_NORMAL( input_key keysym )
-{
-  normal_count++;
-  release_key(current_special);
-  current_state = NORMAL;
-}
-
-void
-action_sSPECIAL_ePRESS_SPECIAL( input_key keysym )
-{
-  // release old special key, press new one
-  release_key(current_special);
-  current_special = keysym;
-  press_key(current_special);
-}
-
-void
-action_sSPECIAL_eRELEASE_SPECIAL( input_key keysym )
-{
-  current_state = NONE;
-  release_key(current_special);
-}
-
-void
+/* Recreated key-down packets encode both edges. For ordinary typing keep
+   Cocoa's exclusive composite-key policy. Commit state only after admission;
+   normalized input calls are synchronous and do not enter UI dispatch. */
+fuse_host_operation_result
 process_keyevent( enum events event, input_key keysym )
 {
-  if( settings_current.recreated_spectrum ) {
-    switch( event ) {
-      case PRESS_NORMAL:
-      case PRESS_SPECIAL:
-        press_key( keysym );
-        break;
-      case RELEASE_NORMAL:
-      case RELEASE_SPECIAL:
-        release_key( keysym );
-        break;
-      default:
-        // do nothing
-        break;
+  fuse_host_operation_result result;
+  int pressed = event == PRESS_NORMAL || event == PRESS_SPECIAL;
+
+  if( settings_current.recreated_spectrum )
+    return fuse_host_keyboard_event( keysym, pressed );
+
+  switch( event ) {
+  case PRESS_NORMAL:
+    /* As before, the first normal press during a special cancels it. */
+    result = current_special ? fuse_host_keyboard_event( current_special, 0 ) :
+                               fuse_host_keyboard_event( keysym, 1 );
+    if( result == FUSE_HOST_OPERATION_OK ) {
+      current_special = INPUT_KEY_NONE;
+      normal_count++;
     }
-  } else if(event < MAX_EVENTS && current_state < MAX_STATES) {
-    state_table[current_state][event]( keysym ); /* call the action procedure */
-  } else {
-    /* invalid event/state - shouldn't happen, just ignore for now */
+    return result;
+  case RELEASE_NORMAL:
+    if( !normal_count ) break;
+    result = fuse_host_keyboard_event( keysym, 0 );
+    if( result == FUSE_HOST_OPERATION_OK ) normal_count--;
+    return result;
+  case PRESS_SPECIAL:
+    if( normal_count ) break;
+    if( current_special ) {
+      result = fuse_host_keyboard_event( current_special, 0 );
+    } else {
+      result = fuse_host_spectrum_key_event( FUSE_HOST_KEY_CAPS, 0 );
+      if( result == FUSE_HOST_OPERATION_OK )
+        result = fuse_host_spectrum_key_event( FUSE_HOST_KEY_SYMBOL, 0 );
+    }
+    if( result != FUSE_HOST_OPERATION_OK ) return result;
+    result = fuse_host_keyboard_event( keysym, 1 );
+    if( result == FUSE_HOST_OPERATION_OK ) current_special = keysym;
+    return result;
+  case RELEASE_SPECIAL:
+    if( current_special != keysym ) break;
+    result = fuse_host_keyboard_event( keysym, 0 );
+    if( result == FUSE_HOST_OPERATION_OK ) current_special = INPUT_KEY_NONE;
+    return result;
+  default:
+    return FUSE_HOST_OPERATION_INVALID_ARGUMENT;
   }
+  return FUSE_HOST_OPERATION_OK;
 }
 
 void
 reset_keystate( void )
 {
-  current_state = NONE;
+  current_special = INPUT_KEY_NONE;
   normal_count = 0;
 }

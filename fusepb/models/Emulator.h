@@ -57,10 +57,14 @@ BOOL cocoa_capture_machine_error( const char *message );
   GHashTable *unicode_keysyms_hash;
   GHashTable *recreated_keysyms_hash;
 
+  NSMutableDictionary *heldKeys;
+  NSMutableArray *pendingInput;
+  BOOL publishedMouseEnabled;
   BOOL optDown;
   BOOL ctrlDown;
   BOOL shiftDown;
   BOOL commandDown;
+  BOOL joystickFocused;
 
   EmulationSessionController *proxy_session;
 }
@@ -182,18 +186,14 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(int) zxmmcCommit;
 -(int) zxmmcEject;
 
--(oneway void) mouseMoved:(NSEvent *)theEvent;
--(oneway void) mouseDown:(NSEvent *)theEvent;
--(oneway void) mouseUp:(NSEvent *)theEvent;
--(oneway void) rightMouseDown:(NSEvent *)theEvent;
--(oneway void) rightMouseUp:(NSEvent *)theEvent;
--(oneway void) otherMouseDown:(NSEvent *)theEvent;
--(oneway void) otherMouseUp:(NSEvent *)theEvent;
+-(oneway void) mouseMotionX:(int)dx y:(int)dy;
+-(oneway void) mouseRight:(BOOL)right pressed:(BOOL)pressed;
+-(oneway void) releaseMouseButtons;
 
 -(void) initKeyboard;
--(void) modifierChange:(input_event_type)theType oldState:(BOOL)old newState:(BOOL)new;
 -(oneway void) flagsChanged:(NSUInteger)flags;
 -(input_key) otherKeysymsRemap:(libspectrum_dword)ui_keysym inHash:(GHashTable*)hash;
+-(oneway void) keyboardFocusGained;
 -(oneway void) keyboardReleaseAll;
 -(oneway void) keyChange:(unsigned short)keyCode character:(unichar)character
                    type:(input_event_type)type;

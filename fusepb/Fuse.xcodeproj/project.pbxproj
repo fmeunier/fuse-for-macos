@@ -311,7 +311,7 @@
 		B6CE3A0C0CD2160A005ACDC8 /* fdd.c in Sources */ = {isa = PBXBuildFile; fileRef = B6CE3A040CD2160A005ACDC8 /* fdd.c */; };
 		B6CE3A100CD21617005ACDC8 /* wd_fdc.c in Sources */ = {isa = PBXBuildFile; fileRef = B6CE3A0E0CD21617005ACDC8 /* wd_fdc.c */; };
 		B6CE3A130CD217C2005ACDC8 /* pentagon1024.c in Sources */ = {isa = PBXBuildFile; fileRef = B6CE3A120CD217C2005ACDC8 /* pentagon1024.c */; };
-		B6CE7F420B2830A300EB65B3 /* cocoajoystick.c in Sources */ = {isa = PBXBuildFile; fileRef = B6CE7F3C0B2830A300EB65B3 /* cocoajoystick.c */; };
+		B6CE7F420B2830A300EB65B3 /* CocoaJoystick.c in Sources */ = {isa = PBXBuildFile; fileRef = B6CE7F3C0B2830A300EB65B3 /* CocoaJoystick.c */; };
 		B6D0E1031CFD547C00202683 /* didaktik.c in Sources */ = {isa = PBXBuildFile; fileRef = B6D0E1011CFD547C00202683 /* didaktik.c */; };
 		B6D0E1061CFD549200202683 /* usource.c in Sources */ = {isa = PBXBuildFile; fileRef = B6D0E1041CFD549200202683 /* usource.c */; };
 		B6D0E1091CFD54B800202683 /* svg.c in Sources */ = {isa = PBXBuildFile; fileRef = B6D0E1071CFD54B800202683 /* svg.c */; };
@@ -830,7 +830,7 @@
 		B6CE3A140CD21838005ACDC8 /* bitmap.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = bitmap.h; sourceTree = "<group>"; };
 		B6CE3A160CD21853005ACDC8 /* z80_checks.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = z80_checks.h; path = z80_checks.h; sourceTree = "<group>"; };
 		B6CE7F3B0B2830A300EB65B3 /* cocoadisplay.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = cocoadisplay.h; sourceTree = "<group>"; };
-		B6CE7F3C0B2830A300EB65B3 /* cocoajoystick.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; path = cocoajoystick.c; sourceTree = "<group>"; };
+		B6CE7F3C0B2830A300EB65B3 /* CocoaJoystick.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; path = CocoaJoystick.c; sourceTree = SOURCE_ROOT; };
 		B6CE7F3E0B2830A300EB65B3 /* cocoaui.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = cocoaui.h; sourceTree = "<group>"; };
 		B7A1C4233A77EE0000C0DE01 /* DisplayPresenting.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DisplayPresenting.h; sourceTree = "<group>"; };
 		B7A1C4243A77EE0000C0DE01 /* DisplayOverlayState.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DisplayOverlayState.h; sourceTree = "<group>"; };
@@ -1587,7 +1587,7 @@
 				B6CE7F3B0B2830A300EB65B3 /* cocoadisplay.h */,
 				B6B99F890B5F798700EE408F /* cocoadisplay.m */,
 				B6A6F10D0B3D6360000B88E9 /* cocoaerror.m */,
-				B6CE7F3C0B2830A300EB65B3 /* cocoajoystick.c */,
+				B6CE7F3C0B2830A300EB65B3 /* CocoaJoystick.c */,
 				B6A6F11D0B3EA737000B88E9 /* cocoascreenshot.h */,
 				B6A6F11E0B3EA737000B88E9 /* cocoascreenshot.m */,
 				B67DC2180B63835100FA31B6 /* cocoastatusbar.m */,
@@ -2887,7 +2887,7 @@
 				B7F110010000000000000002 /* loader.c in Sources */,
 				B7F110010000000000000003 /* tape.c in Sources */,
 				B6403FD80A7E4B1A00E00B11 /* loader.c in Sources */,
-				B6CE7F420B2830A300EB65B3 /* cocoajoystick.c in Sources */,
+				B6CE7F420B2830A300EB65B3 /* CocoaJoystick.c in Sources */,
 				B7A1C42A3A78F00000C0DE01 /* MetalDisplayView.m in Sources */,
 				B7A1C42C3A78F00000C0DE01 /* DisplayShaders.metal in Sources */,
 				B6E0252C0B38AFE500E23A0F /* keysyms.m in Sources */,

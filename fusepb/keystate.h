@@ -28,6 +28,8 @@
 #ifndef KEYSTATE_H
 #define KEYSTATE_H
 
+#include "fuse-host-input.h"
+
 enum events {
   PRESS_NORMAL,
   RELEASE_NORMAL,
@@ -36,7 +38,7 @@ enum events {
   MAX_EVENTS
 };
 
-void process_keyevent( enum events event, input_key keysym );
+fuse_host_operation_result process_keyevent( enum events event, input_key keysym );
 void reset_keystate( void );
 
 #endif			/* #ifndef KEYSTATE_H */

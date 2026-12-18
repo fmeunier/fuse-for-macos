@@ -11,13 +11,19 @@
 #include "main.h"
 #include "fuse-filesystem.h"
 #include "fuse-host-input.h"
+#include "fuse-engine.h"
+#include "keyboard.h"
+#include "CocoaJoystick.h"
+#include "ui/cocoa/SDL_joystick/SDL_sysjoystick.h"
 #include "fuse-host-memory.h"
 #include "fuse-host-media.h"
 #include "HostLaunchFiles.h"
 #include "memory_pages.h"
+#include "periph.h"
 #include "peripherals/disk/drive.h"
 #include "peripherals/disk/fdd.h"
 #include "peripherals/ide/zxcf.h"
+#include "peripherals/joystick.h"
 #include "tape.h"
 #include "snapshot.h"
 #include "rzx.h"
@@ -362,6 +368,266 @@ check_storage( cocoa_startup_dispatch *dispatch, const char *device )
     else assert( info->backing_name && !strcmp( info->backing_name, i ? slave : master ) );
     fuse_mass_storage_info_free( info );
   }
+}
+
+@interface Emulator (InputProbe)
+- (void)drainInput;
+@end
+
+static void
+check_keyboard( Emulator *worker )
+{
+  int recreated = settings_current.recreated_spectrum;
+  int shifted = settings_current.keyboard_arrows_shifted;
+  int joy = settings_current.joy_keyboard;
+  settings_current.recreated_spectrum = settings_current.joy_keyboard = 0;
+  settings_current.keyboard_arrows_shifted = 1;
+  [worker keyboardReleaseAll];
+
+  /* Code zero is A, even when its translated character differs. */
+  [worker keyChange:0 character:0 type:INPUT_EVENT_KEYPRESS];
+  assert( !keyboard_state( KEYBOARD_a ) );
+  [worker keyChange:0 character:'q' type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_a ) );
+  [worker keyChange:0 character:0 type:INPUT_EVENT_KEYRELEASE];
+  assert( !keyboard_state( KEYBOARD_a ) );
+  [worker keyChange:18 character:'1' type:INPUT_EVENT_KEYPRESS];
+  [worker keyChange:83 character:'1' type:INPUT_EVENT_KEYPRESS];
+  [worker keyChange:18 character:'1' type:INPUT_EVENT_KEYRELEASE];
+  assert( keyboard_state( KEYBOARD_1 ) );
+  [worker keyChange:83 character:'1' type:INPUT_EVENT_KEYRELEASE];
+  assert( !keyboard_state( KEYBOARD_1 ) );
+
+  [worker flagsChanged:NSEventModifierFlagControl | NSEventModifierFlagOption];
+  [worker flagsChanged:NSEventModifierFlagOption];
+  assert( keyboard_state( KEYBOARD_Symbol ) );
+  [worker flagsChanged:NSEventModifierFlagShift];
+  assert( keyboard_state( KEYBOARD_Caps ) && !keyboard_state( KEYBOARD_Symbol ) );
+  [worker keyChange:43 character:'<' type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_r ) && keyboard_state( KEYBOARD_Symbol ) && !keyboard_state( KEYBOARD_Caps ) );
+  [worker flagsChanged:0];
+  [worker keyChange:43 character:',' type:INPUT_EVENT_KEYRELEASE];
+  assert( !keyboard_state( KEYBOARD_r ) && !keyboard_state( KEYBOARD_Symbol ) );
+  [worker keyChange:123 character:NSLeftArrowFunctionKey type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_5 ) && keyboard_state( KEYBOARD_Caps ) );
+  [worker flagsChanged:NSEventModifierFlagCommand];
+  [worker keyChange:0 character:'a' type:INPUT_EVENT_KEYPRESS];
+  assert( !keyboard_state( KEYBOARD_a ) && !keyboard_state( KEYBOARD_5 ) && !keyboard_state( KEYBOARD_Caps ) );
+  [worker flagsChanged:0];
+  [worker keyChange:0 character:'a' type:INPUT_EVENT_KEYRELEASE];
+
+  /* Command must release the keyboard joystick without cancelling Fire
+     from a separate physical joystick on the same interface. */
+  int slot = settings_current.joystick_1_output;
+  int output = settings_current.joystick_keyboard_output;
+  int up = settings_current.joystick_keyboard_up;
+  libspectrum_byte attached;
+  settings_current.joystick_1_output = settings_current.joystick_keyboard_output = JOYSTICK_TYPE_KEMPSTON;
+  settings_current.joystick_keyboard_up = INPUT_KEY_q;
+  settings_current.joy_keyboard = 1;
+  assert( fuse_host_joystick_event( FUSE_HOST_JOYSTICK_1, FUSE_HOST_JOYSTICK_FIRE, 1 ) == FUSE_HOST_OPERATION_OK );
+  [worker keyChange:12 character:'q' type:INPUT_EVENT_KEYPRESS];
+  assert( !keyboard_state( KEYBOARD_q ) && joystick_kempston_read( 0, &attached ) == 0x18 );
+  [worker flagsChanged:NSEventModifierFlagCommand];
+  assert( joystick_kempston_read( 0, &attached ) == 0x10 );
+  [worker flagsChanged:0];
+  [worker keyboardReleaseAll];
+  assert( !joystick_kempston_read( 0, &attached ) );
+  settings_current.joy_keyboard = 0;
+  settings_current.joystick_keyboard_up = up;
+  settings_current.joystick_1_output = slot;
+  settings_current.joystick_keyboard_output = output;
+
+  /* Acquiring and releasing the actual pointer is left to desktop tests. */
+  [worker keyChange:53 character:27 type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_1 ) && keyboard_state( KEYBOARD_Caps ) );
+  [worker keyChange:53 character:27 type:INPUT_EVENT_KEYRELEASE];
+  [worker keyChange:122 character:NSF1FunctionKey type:INPUT_EVENT_KEYPRESS];
+  [worker keyChange:122 character:NSF1FunctionKey type:INPUT_EVENT_KEYRELEASE];
+  assert( !keyboard_state( KEYBOARD_1 ) && !keyboard_state( KEYBOARD_Caps ) );
+
+  fuse_engine_begin_operation();
+  [worker keyChange:0 character:'a' type:INPUT_EVENT_KEYPRESS];
+  [worker keyChange:11 character:'b' type:INPUT_EVENT_KEYPRESS];
+  [worker keyChange:0 character:'a' type:INPUT_EVENT_KEYRELEASE];
+  assert( !keyboard_state( KEYBOARD_a ) && !keyboard_state( KEYBOARD_b ) );
+  fuse_engine_end_operation();
+  [worker drainInput];
+  assert( !keyboard_state( KEYBOARD_a ) && keyboard_state( KEYBOARD_b ) );
+  fuse_engine_begin_operation();
+  [worker keyChange:0 character:'a' type:INPUT_EVENT_KEYPRESS];
+  [worker keyboardReleaseAll];
+  [worker keyChange:1 character:'s' type:INPUT_EVENT_KEYPRESS];
+  fuse_engine_end_operation();
+  [worker drainInput];
+  assert( !keyboard_state( KEYBOARD_a ) && !keyboard_state( KEYBOARD_b ) && keyboard_state( KEYBOARD_s ) );
+  [worker keyboardReleaseAll];
+
+  settings_current.recreated_spectrum = 1;
+  [worker keyChange:43 character:0 type:INPUT_EVENT_KEYPRESS];
+  [worker keyChange:43 character:0 type:INPUT_EVENT_KEYRELEASE];
+  assert( keyboard_state( KEYBOARD_b ) );
+  [worker keyChange:47 character:0 type:INPUT_EVENT_KEYPRESS];
+  [worker keyChange:47 character:0 type:INPUT_EVENT_KEYRELEASE];
+  assert( !keyboard_state( KEYBOARD_b ) );
+  [worker flagsChanged:NSEventModifierFlagShift];
+  [worker keyboardReleaseAll];
+  [worker keyChange:0 character:0 type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_1 ) && !keyboard_state( KEYBOARD_r ) );
+  [worker flagsChanged:NSEventModifierFlagCommand];
+  assert( !keyboard_state( KEYBOARD_1 ) );
+  [worker keyboardReleaseAll];
+  settings_current.recreated_spectrum = recreated;
+  settings_current.keyboard_arrows_shifted = shifted;
+  settings_current.joy_keyboard = joy;
+  fprintf( stderr, "worker keyboard: normal, composite, shortcuts, BUSY and Recreated passed\n" );
+}
+
+static void
+check_mouse( Emulator *worker )
+{
+  int enabled = settings_current.kempston_mouse;
+  int swapped = settings_current.mouse_swap_buttons;
+  settings_current.kempston_mouse = 1;
+  (void)periph_update();
+  [worker keyboardReleaseAll];
+  libspectrum_byte x = readport_internal( 0xfbdf ), y = readport_internal( 0xffdf );
+  for( int swap = 0; swap < 2; swap++ ) {
+    settings_current.mouse_swap_buttons = swap;
+    [worker mouseRight:NO pressed:YES];
+    assert( ( readport_internal( 0xfadf ) & 3 ) == ( swap ? 2 : 1 ) );
+    [worker mouseRight:YES pressed:YES];
+    assert( !( readport_internal( 0xfadf ) & 3 ) );
+    [worker mouseRight:NO pressed:NO];
+    assert( ( readport_internal( 0xfadf ) & 3 ) == ( swap ? 1 : 2 ) );
+    [worker releaseMouseButtons];
+    assert( ( readport_internal( 0xfadf ) & 3 ) == 3 );
+  }
+  fuse_engine_begin_operation();
+  [worker mouseMotionX:-7 y:9];
+  [worker mouseRight:YES pressed:YES];
+  [worker keyChange:1 character:'s' type:INPUT_EVENT_KEYPRESS];
+  [worker releaseMouseButtons];
+  fuse_engine_end_operation();
+  assert( readport_internal( 0xfbdf ) == x && !keyboard_state( KEYBOARD_s ) );
+  [worker drainInput];
+  assert( readport_internal( 0xfbdf ) == (libspectrum_byte)( x - 7 ) );
+  assert( readport_internal( 0xffdf ) == (libspectrum_byte)( y - 9 ) );
+  assert( ( readport_internal( 0xfadf ) & 3 ) == 3 && keyboard_state( KEYBOARD_s ) );
+  [worker mouseRight:NO pressed:YES];
+  [worker keyboardReleaseAll];
+  assert( ( readport_internal( 0xfadf ) & 3 ) == 3 && !keyboard_state( KEYBOARD_s ) );
+  assert( readport_internal( 0xfbdf ) == (libspectrum_byte)( x - 7 ) );
+  settings_current.kempston_mouse = enabled;
+  settings_current.mouse_swap_buttons = swapped;
+  (void)periph_update();
+  fprintf( stderr, "worker mouse: swapped buttons, relative motion, BUSY and focus passed\n" );
+}
+
+static void
+check_gamepads( Emulator *worker )
+{
+  /* Keep the same owned strings. This probe changes only numeric bindings. */
+  settings_info saved = settings_current;
+  cocoa_pad_sample pads[2] = { 0 };
+  libspectrum_byte attached;
+  /* Exercise the real SDL getters with synthetic device state. */
+  int16_t axes[] = { 1234, -2345, 32767 };
+  uint8_t buttons[16] = { 0 };
+  SDL_Joystick device = { .naxes = 3, .axes = axes, .nbuttons = 16, .buttons = buttons };
+  buttons[0] = buttons[14] = buttons[15] = 1;
+  cocoa_pad_sample sample = cocoa_joystick_sample( &device, 2, 0 );
+  assert( sample.x == 32767 && sample.y == 1234 && sample.buttons == 0x4001 );
+  sample = cocoa_joystick_sample( &device, -1, 3 );
+  assert( !sample.x && !sample.y && sample.buttons == 0x4001 );
+  sample = cocoa_joystick_sample( NULL, 0, 1 );
+  assert( !sample.x && !sample.y && !sample.buttons );
+  [worker keyboardReleaseAll];
+  settings_current.recreated_spectrum = 0;
+  settings_current.joy_keyboard = 1;
+  settings_current.joystick_keyboard_up = INPUT_KEY_q;
+  settings_current.joystick_keyboard_output = JOYSTICK_TYPE_KEMPSTON;
+  settings_current.joystick_1_output = settings_current.joystick_2_output = JOYSTICK_TYPE_KEMPSTON;
+  settings_current.joystick_1_fire_1 = KEYBOARD_JOYSTICK_FIRE;
+  settings_current.joystick_1_fire_2 = KEYBOARD_MENU;
+  settings_current.joystick_1_fire_15 = KEYBOARD_s;
+  settings_current.joystick_2_fire_1 = KEYBOARD_JOYSTICK_FIRE;
+  settings_current.joystick_2_fire_10 = KEYBOARD_s;
+
+  pads[0] = (cocoa_pad_sample){ -16384, 16384, 0 };
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK );
+  assert( !joystick_kempston_read( 0, &attached ) );
+  pads[0] = (cocoa_pad_sample){ -16385, -16385, 3 };
+  pads[1] = (cocoa_pad_sample){ 16385, 16385, 1 };
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK );
+  assert( joystick_kempston_read( 0, &attached ) == 0x1f );
+  pads[1] = (cocoa_pad_sample){ 0 };
+  pads[0].buttons = 2;
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK );
+  assert( joystick_kempston_read( 0, &attached ) == 0x1a );
+  pads[0].buttons = 0;
+  fuse_engine_begin_operation();
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_BUSY );
+  fuse_engine_end_operation();
+  assert( joystick_kempston_read( 0, &attached ) == 0x1a );
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK );
+  assert( joystick_kempston_read( 0, &attached ) == 0x0a );
+
+  /* The pad and keyboard joystick share Up. Release in both orders. */
+  [worker keyChange:12 character:'q' type:INPUT_EVENT_KEYPRESS];
+  pads[0] = (cocoa_pad_sample){ 0 };
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK );
+  assert( joystick_kempston_read( 0, &attached ) == 0x08 );
+  pads[0].y = -32768;
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK );
+  [worker keyChange:12 character:'q' type:INPUT_EVENT_KEYRELEASE];
+  assert( joystick_kempston_read( 0, &attached ) == 0x08 );
+  cocoa_joystick_clear();
+  assert( !joystick_kempston_read( 0, &attached ) );
+
+  /* Two buttons plus a real key share one matrix bit until all release. */
+  pads[0] = (cocoa_pad_sample){ 0, 0, 1u << 14 };
+  pads[1].buttons = 1u << 9;
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK && keyboard_state( KEYBOARD_s ) );
+  pads[0].buttons = 0;
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK && keyboard_state( KEYBOARD_s ) );
+  [worker keyChange:1 character:'s' type:INPUT_EVENT_KEYPRESS];
+  pads[1].buttons = 0;
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK && keyboard_state( KEYBOARD_s ) );
+  [worker keyChange:1 character:'s' type:INPUT_EVENT_KEYRELEASE];
+  assert( !keyboard_state( KEYBOARD_s ) );
+
+  settings_current.joystick_1_output = JOYSTICK_TYPE_CURSOR;
+  settings_current.joystick_2_output = JOYSTICK_TYPE_SINCLAIR_2;
+  pads[0].x = -32768;
+  pads[1].buttons = 1;
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK && keyboard_state( KEYBOARD_5 ) );
+  pads[0].x = 0;
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK && keyboard_state( KEYBOARD_5 ) );
+  [worker keyboardReleaseAll];
+  assert( !keyboard_state( KEYBOARD_5 ) );
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK && keyboard_state( KEYBOARD_5 ) );
+  cocoa_joystick_clear();
+  assert( !keyboard_state( KEYBOARD_5 ) );
+  settings_current.joystick_1_output = JOYSTICK_TYPE_TIMEX_1;
+  settings_current.joystick_2_output = JOYSTICK_TYPE_FULLER;
+  pads[0].buttons = 1;
+  assert( cocoa_joystick_apply( pads ) == FUSE_HOST_OPERATION_OK );
+  assert( joystick_timex_read( 0, 0 ) == 0x80 && joystick_fuller_read( 0, &attached ) == 0x7f );
+  cocoa_joystick_clear();
+  assert( !joystick_timex_read( 0, 0 ) && joystick_fuller_read( 0, &attached ) == 0xff );
+  settings_current.recreated_spectrum = saved.recreated_spectrum;
+  settings_current.joy_keyboard = saved.joy_keyboard;
+  settings_current.joystick_keyboard_up = saved.joystick_keyboard_up;
+  settings_current.joystick_keyboard_output = saved.joystick_keyboard_output;
+  settings_current.joystick_1_output = saved.joystick_1_output;
+  settings_current.joystick_2_output = saved.joystick_2_output;
+  settings_current.joystick_1_fire_1 = saved.joystick_1_fire_1;
+  settings_current.joystick_1_fire_2 = saved.joystick_1_fire_2;
+  settings_current.joystick_1_fire_15 = saved.joystick_1_fire_15;
+  settings_current.joystick_2_fire_1 = saved.joystick_2_fire_1;
+  settings_current.joystick_2_fire_10 = saved.joystick_2_fire_10;
+  fprintf( stderr, "worker gamepads: thresholds, aliases, BUSY, focus and remapping passed\n" );
 }
 
 @interface Emulator (DiskMenuProbe)
@@ -757,6 +1023,9 @@ probe_host_rom_init( int argc, char **argv )
       NSString *override = @( getenv( "FUSE_ROM_OVERRIDE" ) );
       libspectrum_byte original, byte;
       [worker pause];
+      check_keyboard( worker );
+      check_gamepads( worker );
+      check_mouse( worker );
       NSDictionary *opening = [worker settingsSnapshot];
       assert( [opening[@"rom480"] isEqual:@"48.rom"] );
       assert( fuse_host_copy_memory( 0x3fff, 1, &original ) == FUSE_HOST_OPERATION_OK );

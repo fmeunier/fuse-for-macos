@@ -52,6 +52,8 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
     env.pop('FUSE_TEST_AUDIO', None)
   command = [str(executable), '--sound' if sound else '--no-sound',
              '--no-autosave-settings', '--no-confirm-actions', '--machine=48']
+  if not early_break and not settings_failure:
+    command.append('--kempston-mouse')
   if early_break:
     command.append('--debugger-command=break 0')
     env['FUSE_TEST_EARLY_BREAK'] = '1'
@@ -69,6 +71,8 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
     if 'execution: logging errors and retry while stopped passed' not in output or not (home / 'retry.profile').is_file():
       raise RuntimeError('Missing logging failure/retry coverage')
   elif not settings_failure:
+    if 'execution: native mouse capture and release passed' not in output:
+      raise RuntimeError('Missing native mouse input coverage')
     if not (home / 'AY é.psg').read_bytes().startswith(b'PSG\x1a'):
       raise RuntimeError('Invalid AY recording')
     if not (home / 'CPU é.profile').read_text().startswith('0x'):

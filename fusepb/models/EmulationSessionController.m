@@ -75,6 +75,8 @@ overlay_item_state( ui_statusbar_state state )
   stop_requested = NO;
   emulator_finished = NO;
   termination_pending = NO;
+  mouseEnabled = inputFocused = captureOnFocus = NO;
+  acquisitionButton = 0;
 
   port1 = [NSPort port];
   port2 = [NSPort port];
@@ -115,6 +117,7 @@ overlay_item_state( ui_statusbar_state state )
 {
   if( !real_emulator || stop_requested ) return;
   stop_requested = YES;
+  [self releaseMouse];
 
   /* Post directly to the emulator's run loop: a distributed-object call
      can race its connection being invalidated during debugger shutdown. */
@@ -172,6 +175,7 @@ overlay_item_state( ui_statusbar_state state )
 -(void) emulatorDidFinish
 {
   emulator_finished = YES;
+  [self releaseMouse];
   [proxy_emulator release];
   proxy_emulator = nil;
   [real_emulator release];
@@ -585,44 +589,98 @@ overlay_item_state( ui_statusbar_state state )
   return [proxy_emulator zxmmcEject];
 }
 
+/* Pointer association and cursor visibility belong to AppKit. The core's
+   widget grab flag is not a second source of native capture state. */
+-(void) setMouseEnabled:(BOOL)enabled
+{
+  if( [self isStopping] ) return;
+  mouseEnabled = enabled;
+  if( !enabled ) [self releaseMouse];
+}
+
+-(void) captureMouse
+{
+  if( mouseCaptured || !inputFocused || [self isStopping] ) return;
+  if( CGAssociateMouseAndMouseCursorPosition( false ) != kCGErrorSuccess ) return;
+  mouseCaptured = YES;
+  acquisitionButton = 0;
+  [[FuseController singleton] setMouseGrabbed:@YES];
+}
+
+-(void) enterFullscreenMouse
+{
+  /* Preserve automatic full-screen capture, even without Kempston. */
+  captureOnFocus = !inputFocused;
+  [self captureMouse];
+}
+
+-(void) releaseMouse
+{
+  acquisitionButton = 0;
+  captureOnFocus = NO;
+  if( !mouseCaptured ) return;
+  mouseCaptured = NO;
+  CGAssociateMouseAndMouseCursorPosition( true );
+  [[FuseController singleton] setMouseGrabbed:@NO];
+  if( ![self isStopping] ) [proxy_emulator releaseMouseButtons];
+}
+
 -(void) mouseMoved:(NSEvent *)event
 {
-  [proxy_emulator mouseMoved:event];
+  if( !mouseCaptured || [self isStopping] ) return;
+  int dx = (int)fmax( -128, fmin( 128, event.deltaX ) );
+  int dy = (int)fmax( -128, fmin( 128, event.deltaY ) );
+  if( dx || dy ) [proxy_emulator mouseMotionX:dx y:dy];
+}
+
+-(void) mouseButton:(NSUInteger)button pressed:(BOOL)pressed
+{
+  if( !inputFocused || [self isStopping] ) return;
+  if( !mouseCaptured ) {
+    /* Consume the paired acquisition click, never a stray up after Escape. */
+    if( !mouseEnabled ) return;
+    if( pressed ) acquisitionButton = button;
+    else if( acquisitionButton == button ) [self captureMouse];
+  } else if( button == 2 ) {
+    if( !pressed ) [self releaseMouse];
+  } else {
+    [proxy_emulator mouseRight:button == 3 pressed:pressed];
+  }
 }
 
 -(void) mouseDown:(NSEvent *)event
 {
-  [proxy_emulator mouseDown:event];
+  [self mouseButton:1 pressed:YES];
 }
 
 -(void) mouseUp:(NSEvent *)event
 {
-  [proxy_emulator mouseUp:event];
+  [self mouseButton:1 pressed:NO];
 }
 
 -(void) rightMouseDown:(NSEvent *)event
 {
-  [proxy_emulator rightMouseDown:event];
+  [self mouseButton:3 pressed:YES];
 }
 
 -(void) rightMouseUp:(NSEvent *)event
 {
-  [proxy_emulator rightMouseUp:event];
+  [self mouseButton:3 pressed:NO];
 }
 
 -(void) otherMouseDown:(NSEvent *)event
 {
-  [proxy_emulator otherMouseDown:event];
+  [self mouseButton:2 pressed:YES];
 }
 
 -(void) otherMouseUp:(NSEvent *)event
 {
-  [proxy_emulator otherMouseUp:event];
+  [self mouseButton:2 pressed:NO];
 }
 
 -(void) flagsChanged:(NSEvent *)event
 {
-  if( stop_requested ) return;
+  if( [self isStopping] ) return;
   [proxy_emulator flagsChanged:[event modifierFlags]];
 }
 
@@ -630,8 +688,13 @@ overlay_item_state( ui_statusbar_state state )
 {
   NSString *characters;
 
-  if( stop_requested || [event isARepeat] ) return;
+  if( [self isStopping] || [event isARepeat] ) return;
   characters = [event charactersIgnoringModifiers];
+  if( mouseCaptured && type == INPUT_EVENT_KEYPRESS && characters.length &&
+      [characters characterAtIndex:0] == 27 ) {
+    [self releaseMouse];
+    return;
+  }
   /* Recreated keyboard packets must reach the physical-keycode decoder even
      when the active layout supplies no character (for example, a dead key). */
 
@@ -653,9 +716,22 @@ overlay_item_state( ui_statusbar_state state )
   [self keyChange:event type:INPUT_EVENT_KEYRELEASE];
 }
 
+-(void) keyboardFocusGained
+{
+  if( [self isStopping] ) return;
+  inputFocused = YES;
+  [proxy_emulator keyboardFocusGained];
+  if( captureOnFocus ) {
+    captureOnFocus = NO;
+    [self captureMouse];
+  }
+}
+
 -(void) keyboardReleaseAll
 {
-  [proxy_emulator keyboardReleaseAll];
+  inputFocused = NO;
+  [self releaseMouse];
+  if( ![self isStopping] ) [proxy_emulator keyboardReleaseAll];
 }
 
 -(void) setDiskState:(NSNumber *)state

@@ -1904,7 +1904,7 @@ save_as_exit:
 
   [[EmulationSessionController instance] pause];
 
-  if( ui_mouse_grabbed ) ui_mouse_grabbed = ui_mouse_release( 1 );
+  [[EmulationSessionController instance] releaseMouse];
 
   result = NSRunAlertPanel(@"Confirm", theMessage, @"Save",
                            @"Don't Save", @"Cancel");
@@ -1984,7 +1984,7 @@ save_as_exit:
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs
 {
   if( !settings_current.joy_prompt ) return UI_CONFIRM_JOYSTICK_NONE;
-  if( ui_mouse_grabbed ) ui_mouse_grabbed = ui_mouse_release( 1 );
+  [[EmulationSessionController instance] releaseMouse];
   [[EmulationSessionController instance] pause];
   ui_confirm_joystick_t confirm = [self chooseSnapshotJoystick:@(libspectrum_joystick_name( type ))
                                                        inputs:theInputs];
@@ -2545,7 +2545,7 @@ cocoaui_confirm( const char *message )
 
   if( !settings_current.confirm_actions ) return 1;
 
-  if( ui_mouse_grabbed ) ui_mouse_grabbed = ui_mouse_release( 1 );
+  [[EmulationSessionController instance] releaseMouse];
 
   [[EmulationSessionController instance] pause];
 

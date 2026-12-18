@@ -36,6 +36,8 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
   BOOL stop_requested;
   BOOL emulator_finished;
   BOOL termination_pending;
+  BOOL mouseEnabled, mouseCaptured, inputFocused, captureOnFocus;
+  NSUInteger acquisitionButton;
   id <DisplayPresenting> display_presenter;
   DisplayOverlayState overlay_state;
 }
@@ -158,6 +160,9 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(int) zxmmcCommit;
 -(int) zxmmcEject;
 
+-(void) setMouseEnabled:(BOOL)enabled;
+-(void) enterFullscreenMouse;
+-(void) releaseMouse;
 -(void) mouseMoved:(NSEvent *)event;
 -(void) mouseDown:(NSEvent *)event;
 -(void) mouseUp:(NSEvent *)event;
@@ -168,6 +173,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) flagsChanged:(NSEvent *)event;
 -(void) keyDown:(NSEvent *)event;
 -(void) keyUp:(NSEvent *)event;
+-(void) keyboardFocusGained;
 -(void) keyboardReleaseAll;
 
 -(void) setDiskState:(NSNumber *)state;

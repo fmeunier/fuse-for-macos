@@ -42,6 +42,7 @@ typedef struct { int stopped; } worker_debugger;
 static worker_debugger workerDebugger;
 static fuse_run_result outcome;
 static void ui_joystick_poll(void) { polls++; }
+static void cocoa_joystick_clear(void) {}
 static fuse_run_result worker_debugger_turn(worker_debugger *worker, BOOL frame, unsigned long budget) {
   assert(!worker->stopped && (frame || budget)); turns++; return outcome;
 }
@@ -51,7 +52,7 @@ static int worker_debugger_park(worker_debugger *worker, worker_debugger_stop *s
 @interface TestEmulator : NSObject {
 @public
   int isPaused;
-  BOOL hostPauseOwned, releasePending, decisionPending, audioWaiting;
+  BOOL hostPauseOwned, releasePending, decisionPending, audioWaiting, joystickFocused;
   id timer, machineFailure, exitPreferences;
   CFAbsoluteTime time;
   double timerInterval;
@@ -86,6 +87,7 @@ SUFFIX = r'''
 int main(void) {
   @autoreleasepool {
     TestEmulator *e = [TestEmulator new];
+    e->joystickFocused = YES;
     /* A separate core pause must survive the entire Cocoa pause lifetime. */
     core_pauses = 1;
     [e pause]; assert(e->isPaused == 1 && core_pauses == 2 && host_owned && stops == 1);
@@ -147,6 +149,11 @@ int main(void) {
     });
     [e serviceWorkerTurn]; assert(!e->decisionPending && e->timer && turns == 6);
     [session release];
+    int previous_polls = polls;
+    e->joystickFocused = NO;
+    assert([e runWorkerFrame:NO budget:100] && polls == previous_polls);
+    e->joystickFocused = YES;
+    assert([e runWorkerFrame:YES budget:0] && polls == previous_polls + 1);
     outcome = FUSE_RUN_DEBUGGER_STOPPED;
     assert(![e runWorkerFrame:YES budget:0] && workerDebugger.stopped && !e->timer);
     workerDebugger.stopped = 0;

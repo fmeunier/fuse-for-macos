@@ -40,6 +40,7 @@
 #include "fuse-host-memory.h"
 #include "main.h"
 #include "CoreCommands.h"
+#include "CocoaJoystick.h"
 #include "if1.h"
 #include "if2.h"
 #include "keyboard.h"
@@ -97,6 +98,8 @@ discard_parked_startup( struct cocoa_parked_startup *startup )
   [startup->completion release];
   free( startup );
 }
+
+typedef fuse_host_operation_result (^WorkerInputAction)(Emulator *worker);
 
 @implementation Emulator
 
@@ -203,7 +206,7 @@ discard_settings_question( void )
   if( workerDebugger.stopped || isPaused || decisionPending || fuse_exiting ||
       fuse_emulation_paused ) return NO;
   /* Sample physical input once per host turn, independent of frame count. */
-  ui_joystick_poll();
+  if( joystickFocused ) ui_joystick_poll();
   result = worker_debugger_turn( &workerDebugger, frame, budget );
   switch( result ) {
   case FUSE_RUN_COMPLETED:
@@ -425,6 +428,8 @@ cocoa_invalidate_disk_menus( void )
   time = CFAbsoluteTimeGetCurrent();
   while( !fuse_exiting ) {
     @autoreleasepool {
+      if( pendingInput.count ) [self drainInput];
+      [self publishMouseEnabledIfNeeded];
       [self publishDiskMenusIfNeeded];
       [self serviceWorkerTurn];
       if( hostDiagnostics.count )
@@ -434,6 +439,13 @@ cocoa_invalidate_disk_menus( void )
 
   [self stopEmulationTimer];
   [serverConnection invalidate];
+  [pendingInput release];
+  pendingInput = nil;
+  [heldKeys release];
+  heldKeys = nil;
+  g_hash_table_destroy( unicode_keysyms_hash );
+  g_hash_table_destroy( recreated_keysyms_hash );
+  reset_keystate();
   discard_parked_startup( parkedStartup );
   parkedStartup = NULL;
   discard_settings_question();
@@ -697,6 +709,9 @@ cocoa_invalidate_disk_menus( void )
       result == FUSE_HOST_OPERATION_MEDIA_ERROR ) {
     /* MEDIA_ERROR still owns Pause: RZX finalization may have failed. */
     hostPauseOwned = YES;
+    /* Settings and media operations may remap slots. Release using the
+       old routing; the next active turn samples both controllers afresh. */
+    cocoa_joystick_clear();
   } else {
     /* Startup and synchronous legacy callbacks are not host-operation turns. */
     hostPauseOwned = NO;
@@ -934,8 +949,9 @@ apply_adapter_edits( NSDictionary *edits )
       old_bilinear != settings_current.bilinear_filter )
     uidisplay_hotswap_gfx_mode();
   if( edits[@"joy1num"] || edits[@"joy2num"] ) {
-    joystick_end();
-    joystick_init( NULL );
+    /* Reopen the selected devices, not Fuse's module registrations. */
+    ui_joystick_end();
+    joysticks_supported = ui_joystick_init();
   }
 }
 
@@ -1425,50 +1441,38 @@ apply_adapter_edits( NSDictionary *edits )
   }
 }
 
--(oneway void) mouseMoved:(NSEvent *)theEvent
+- (void)publishMouseEnabledIfNeeded
 {
-  if( ui_mouse_grabbed ) {
-    int dx = [theEvent deltaX];
-    int dy = [theEvent deltaY];
-
-    if( dx < -128 ) dx = -128;
-    else if( dx > 128 ) dx = 128;
-
-    if( dy < -128 ) dy = -128;
-    else if( dy > 128 ) dy = 128;
-
-    ui_mouse_motion( dx, dy );
-  }
+  if( machineFailure || decisionPending || !ui_mouse_present ) return;
+  BOOL enabled = !!settings_current.kempston_mouse;
+  if( enabled == publishedMouseEnabled ) return;
+  publishedMouseEnabled = enabled;
+  dispatch_async( dispatch_get_main_queue(), ^{
+    [[EmulationSessionController instance] setMouseEnabled:enabled];
+  });
 }
 
--(oneway void) mouseDown:(NSEvent *)theEvent
+-(oneway void) mouseMotionX:(int)dx y:(int)dy
 {
-  ui_mouse_button( 1, 1 );
+  [self submitInput:^fuse_host_operation_result(Emulator *worker) {
+    return fuse_host_mouse_motion( dx, dy );
+  }];
 }
 
--(oneway void) mouseUp:(NSEvent *)theEvent
+-(oneway void) mouseRight:(BOOL)right pressed:(BOOL)pressed
 {
-  ui_mouse_button( 1, 0 );
+  [self submitInput:^fuse_host_operation_result(Emulator *worker) {
+    return fuse_host_mouse_event( right ? FUSE_HOST_MOUSE_RIGHT : FUSE_HOST_MOUSE_LEFT, pressed );
+  }];
 }
 
--(oneway void) rightMouseDown:(NSEvent *)theEvent
+-(oneway void) releaseMouseButtons
 {
-  ui_mouse_button( 3, 1 );
-}
-
--(oneway void) rightMouseUp:(NSEvent *)theEvent
-{
-  ui_mouse_button( 3, 0 );
-}
-
--(oneway void) otherMouseDown:(NSEvent *)theEvent
-{
-  ui_mouse_button( 2, 1 );
-}
-
--(oneway void) otherMouseUp:(NSEvent *)theEvent
-{
-  ui_mouse_button( 2, 0 );
+  [self submitInput:^fuse_host_operation_result(Emulator *worker) {
+    fuse_host_operation_result result = fuse_host_mouse_event( FUSE_HOST_MOUSE_LEFT, 0 );
+    if( result != FUSE_HOST_OPERATION_OK ) return result;
+    return fuse_host_mouse_event( FUSE_HOST_MOUSE_RIGHT, 0 );
+  }];
 }
 
 -(GHashTable*) initKeySymsHash:(keysyms_map_t *)keysyms_map
@@ -1484,48 +1488,96 @@ apply_adapter_edits( NSDictionary *edits )
 
 -(void) initKeyboard
 {
+  heldKeys = [[NSMutableDictionary alloc] init];
+  pendingInput = [[NSMutableArray alloc] init];
   unicode_keysyms_hash = [self initKeySymsHash:unicode_keysyms_map];
   recreated_keysyms_hash = [self initKeySymsHash:recreated_keysyms_map];
 }
 
--(void) modifierChange:(input_event_type)theType oldState:(BOOL)old newState:(BOOL)new
+- (void)submitKeyboard:(WorkerInputAction)action
 {
-  if( old != new ) {
-    input_event_t fuse_event;
-    fuse_event.types.key.spectrum_key = theType;
-    if( new == YES )
-      fuse_event.type = INPUT_EVENT_KEYPRESS;
-    else
-      fuse_event.type = INPUT_EVENT_KEYRELEASE;
-    input_event( &fuse_event );
+  /* Let the keyboard change its own bits, then overlay the held gamepad
+     levels again. Never replay a key packet to reconstruct a shared bit. */
+  [self submitInput:^fuse_host_operation_result(Emulator *worker) {
+    fuse_host_operation_result result = cocoa_joystick_suspend();
+    if( result != FUSE_HOST_OPERATION_OK ) return result;
+    result = action( worker );
+    cocoa_joystick_resume();
+    return result;
+  }];
+}
+
+/* Nested connection callbacks can run while the core is busy. Keep the
+   scalar packets in order until the outer worker loop resumes. */
+- (void)drainInput
+{
+  while( pendingInput.count && !decisionPending && !fuse_exiting && !machineFailure ) {
+    WorkerInputAction action = pendingInput.firstObject;
+    if( action( self ) == FUSE_HOST_OPERATION_BUSY ) return;
+    [pendingInput removeObjectAtIndex:0];
   }
+}
+
+- (void)submitInput:(WorkerInputAction)action
+{
+  if( fuse_exiting || machineFailure ) return;
+  if( !pendingInput.count && !decisionPending && action( self ) != FUSE_HOST_OPERATION_BUSY ) return;
+  [pendingInput addObject:[[action copy] autorelease]];
+}
+
+static fuse_host_operation_result
+change_modifier( input_key key, BOOL *state, BOOL pressed )
+{
+  if( *state == pressed ) return FUSE_HOST_OPERATION_OK;
+  fuse_host_operation_result result = fuse_host_keyboard_event( key, pressed );
+  if( result == FUSE_HOST_OPERATION_OK ) *state = pressed;
+  return result;
+}
+
+- (fuse_host_operation_result)applyFlags:(NSUInteger)flags
+{
+  BOOL command = !!( flags & NSEventModifierFlagCommand );
+  if( command && !commandDown ) {
+    /* Shortcuts cancel keyboard input only, not gamepad or mouse buttons. */
+    for( NSNumber *code in heldKeys.allKeys ) {
+      fuse_host_operation_result result = [self applyKey:code.unsignedShortValue character:0 pressed:NO];
+      if( result != FUSE_HOST_OPERATION_OK ) return result;
+    }
+    /* Recreated key-up packets arrive as separate key-downs. There is no
+       keyboard-only host cancellation in 1.10.2; clear the decoded matrix
+       without cancelling the mouse and joystick interfaces on Command. */
+    if( settings_current.recreated_spectrum ) {
+      fuse_host_operation_result result = fuse_engine_check_operation();
+      if( result != FUSE_HOST_OPERATION_OK ) return result;
+      keyboard_release_all();
+    }
+  }
+  if( command ) flags = 0;
+  BOOL option = !!( flags & NSEventModifierFlagOption );
+  BOOL control = !!( flags & NSEventModifierFlagControl );
+  BOOL shift = !!( flags & NSEventModifierFlagShift );
+  BOOL releasedSymbol = ( optDown && !option ) || ( ctrlDown && !control );
+  fuse_host_operation_result result = change_modifier( INPUT_KEY_Alt_L, &optDown, option );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  result = change_modifier( INPUT_KEY_Control_L, &ctrlDown, control );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  /* Both native modifiers normally map to Symbol Shift. Reassert the
+     surviving source after the core has cleared the shared matrix bit. */
+  if( releasedSymbol && ( option || control ) && !settings_current.recreated_spectrum ) {
+    result = fuse_host_keyboard_event( option ? INPUT_KEY_Alt_L : INPUT_KEY_Control_L, 1 );
+    if( result != FUSE_HOST_OPERATION_OK ) return result;
+  }
+  result = change_modifier( INPUT_KEY_Shift_L, &shiftDown, shift );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  commandDown = command;
+  return FUSE_HOST_OPERATION_OK;
 }
 
 -(oneway void) flagsChanged:(NSUInteger)flags
 {
-  BOOL optDownNew = (flags & NSAlternateKeyMask) ? YES : NO;
-  BOOL ctrlDownNew = (flags & NSControlKeyMask) ? YES : NO;
-  BOOL shiftDownNew = ( flags & NSShiftKeyMask ) ? YES : NO;
-  BOOL commandDownNew = ( flags & NSCommandKeyMask ) ? YES : NO;
-
-  if( NO == commandDownNew ) {
-    [self modifierChange:INPUT_KEY_Alt_L oldState:optDown newState:optDownNew];
-    [self modifierChange:INPUT_KEY_Control_L oldState:ctrlDown newState:ctrlDownNew];
-    [self modifierChange:INPUT_KEY_Shift_L oldState:shiftDown newState:shiftDownNew];
-    
-    optDown = optDownNew;
-    ctrlDown = ctrlDownNew;
-    shiftDown = shiftDownNew;
-  } else {
-    keyboard_release_all();
-    reset_keystate( );
-    
-    optDown = NO;
-    ctrlDown = NO;
-    shiftDown = NO;
-  }
-
-  commandDown = commandDownNew;
+  [self submitKeyboard:^fuse_host_operation_result(Emulator *worker) {
+    return [worker applyFlags:flags];
+  }];
 }
 
 -(input_key) otherKeysymsRemap:(libspectrum_dword)ui_keysym inHash:(GHashTable*)hash
@@ -1574,49 +1626,80 @@ apply_adapter_edits( NSDictionary *edits )
     }
 }
 
+- (fuse_host_operation_result)releasePhysicalInput
+{
+  fuse_host_operation_result result = fuse_host_release_all();
+  if( result == FUSE_HOST_OPERATION_OK ) {
+    cocoa_joystick_clear();
+    [heldKeys removeAllObjects];
+    reset_keystate();
+    optDown = ctrlDown = shiftDown = commandDown = NO;
+  }
+  return result;
+}
+
+-(oneway void) keyboardFocusGained
+{
+  [self submitKeyboard:^fuse_host_operation_result(Emulator *worker) {
+    worker->joystickFocused = YES;
+    return FUSE_HOST_OPERATION_OK;
+  }];
+}
+
 -(oneway void) keyboardReleaseAll
 {
-  keyboard_release_all();
-  reset_keystate();
+  joystickFocused = NO;
+  /* Focus loss supersedes all undelivered physical input. */
+  [pendingInput removeAllObjects];
+  [self submitKeyboard:^fuse_host_operation_result(Emulator *worker) {
+    return [worker releasePhysicalInput];
+  }];
+}
 
-  optDown = NO;
-  ctrlDown = NO;
-  shiftDown = NO;
-  commandDown = NO;
+- (fuse_host_operation_result)applyKey:(unsigned short)code character:(unichar)character pressed:(BOOL)pressed
+{
+  NSNumber *physical = @(code);
+  NSNumber *held = heldKeys[physical];
+  if( commandDown || pressed == ( held != nil ) ) return FUSE_HOST_OPERATION_OK;
+
+  /* Pair releases with the original translation, even if the layout changed
+     or the release has no character. Recreated packets use keycode first. */
+  input_key key = held.intValue;
+  if( pressed ) {
+    if( settings_current.recreated_spectrum )
+      key = [self otherKeysymsRemap:code inHash:recreated_keysyms_hash];
+    else if( !character ) return FUSE_HOST_OPERATION_OK;
+    if( !key ) key = keysyms_remap( code );
+    if( !key && character ) key = [self otherKeysymsRemap:character inHash:unicode_keysyms_hash];
+    if( !key ) return FUSE_HOST_OPERATION_OK;
+  }
+
+  /* Main and keypad keys can map to the same logical key. */
+  NSNumber *logical = @(key);
+  if( !settings_current.recreated_spectrum ) {
+    NSUInteger sources = [heldKeys allKeysForObject:logical].count;
+    if( sources > ( pressed ? 0 : 1 ) ) {
+      if( pressed ) heldKeys[physical] = logical;
+      else [heldKeys removeObjectForKey:physical];
+      return FUSE_HOST_OPERATION_OK;
+    }
+  }
+  enum events event = [self isSpecial:key] ? ( pressed ? PRESS_SPECIAL : RELEASE_SPECIAL ) :
+                                             ( pressed ? PRESS_NORMAL : RELEASE_NORMAL );
+  fuse_host_operation_result result = process_keyevent( event, key );
+  if( result == FUSE_HOST_OPERATION_OK ) {
+    if( pressed ) heldKeys[physical] = logical;
+    else [heldKeys removeObjectForKey:physical];
+  }
+  return result;
 }
 
 -(oneway void) keyChange:(unsigned short)keyCode character:(unichar)character
                    type:(input_event_type)type
 {
-  /* Preserve normal keyboard handling of characterless events, but allow
-     Recreated packets to be decoded by physical keycode first. */
-  if( !character && !settings_current.recreated_spectrum ) return;
-
-  if( NO == commandDown ) {
-    input_key fuse_keysym;
-    enum events event_type;
-
-    // If recreated ZX spectrum is enabled, look up unshifted key in recreated_keysyms_map,
-    // else move on to normal path
-    if( !( settings_current.recreated_spectrum &&
-           (fuse_keysym = [self otherKeysymsRemap:keyCode inHash:recreated_keysyms_hash]) != INPUT_KEY_NONE) ) {
-      fuse_keysym = keysyms_remap( keyCode );
-      if( fuse_keysym == INPUT_KEY_NONE ) {
-        if( !character ) return;
-        fuse_keysym = [self otherKeysymsRemap:character
-                                       inHash:unicode_keysyms_hash];
-      }
-    }
-    
-    if( [self isSpecial:fuse_keysym] == YES ) {
-      event_type = type == INPUT_EVENT_KEYPRESS ? PRESS_SPECIAL :
-        RELEASE_SPECIAL;
-    } else {
-      event_type = type == INPUT_EVENT_KEYPRESS ? PRESS_NORMAL : RELEASE_NORMAL;
-    }
-
-    process_keyevent( event_type, fuse_keysym );
-  }
+  [self submitKeyboard:^fuse_host_operation_result(Emulator *worker) {
+    return [worker applyKey:keyCode character:character pressed:type == INPUT_EVENT_KEYPRESS];
+  }];
 }
 
 -(ui_confirm_save_t) confirmSave:(NSString*)theMessage
