@@ -27,10 +27,6 @@
 #import "PokeFinderController.h"
 #import "EmulationSessionController.h"
 
-#include "debugger/debugger.h"
-#include "pokefinder/pokefinder.h"
-#include "spectrum.h"
-
 /* Match the Objective-C bridge used by the other SwiftUI containers. */
 @interface PokeFinderContainerView : NSView
 @property(copy) void (^searchHandler)(NSInteger);
@@ -43,6 +39,15 @@
 @end
 
 @implementation PokeFinderController
+
+- (BOOL)performSearch:(PokeFinderCommand)command value:(NSInteger)value
+{
+  NSDictionary *result = [[EmulationSessionController instance] pokeFinder:command value:value];
+  if( !result ) return NO;
+  [(PokeFinderContainerView *)self.window.contentView
+    updateWithCount:[result[@"count"] integerValue] locations:result[@"locations"]];
+  return YES;
+}
 
 - (id)init
 {
@@ -66,26 +71,21 @@
   /* The controller owns the content view; blocks must not retain it back. */
   __block PokeFinderController *controller = self;
   container.searchHandler = ^(NSInteger value) {
-    pokefinder_search( (int)value );
-    [controller update_pokefinder];
+    [controller performSearch:PokeFinderExact value:value];
   };
   container.incrementHandler = ^{
-    pokefinder_incremented();
-    [controller update_pokefinder];
+    [controller performSearch:PokeFinderIncremented value:0];
   };
   container.decrementHandler = ^{
-    pokefinder_decremented();
-    [controller update_pokefinder];
+    [controller performSearch:PokeFinderDecremented value:0];
   };
   container.resetHandler = ^{
-    pokefinder_clear();
-    [controller update_pokefinder];
+    [controller performSearch:PokeFinderReset value:0];
   };
   container.closeHandler = ^{ [[controller window] close]; };
   container.breakpointHandler = ^(NSInteger bank, NSInteger offset) {
-    (void)debugger_breakpoint_add_address( DEBUGGER_BREAKPOINT_TYPE_WRITE,
-      memory_source_ram, (int)bank, offset, 0,
-      DEBUGGER_BREAKPOINT_LIFE_PERMANENT, NULL );
+    if( ![[EmulationSessionController instance] watchPokeBank:bank offset:offset] )
+      [controller performSearch:PokeFinderOpen value:0];
   };
   [window setContentView:container];
   [container release];
@@ -99,37 +99,20 @@
     return;
   }
 
-  [[EmulationSessionController instance] pause];
-  [self update_pokefinder];
-  [super showWindow:sender];
-  [NSApp runModalForWindow:[self window]];
-  [[self window] orderOut:nil];
-  [[EmulationSessionController instance] unpause];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  if( [session isStopping] ) return;
+  [session pause];
+  if( [self performSearch:PokeFinderOpen value:0] ) {
+    [super showWindow:sender];
+    [NSApp runModalForWindow:[self window]];
+    [[self window] orderOut:nil];
+  }
+  [session unpause];
 }
 
 - (void)windowWillClose:(NSNotification *)notification
 {
   if( [NSApp modalWindow] == [self window] ) [NSApp stopModal];
-}
-
-- (void)update_pokefinder
-{
-  NSMutableArray *locations = [NSMutableArray array];
-  unsigned long page, offset;
-
-  if( pokefinder_count && pokefinder_count <= 20 ) {
-    for( page = 0; page < MEMORY_PAGES_IN_16K * SPECTRUM_RAM_PAGES; page++ ) {
-      memory_page *mapping = &memory_map_ram[page];
-      for( offset = 0; offset < MEMORY_PAGE_SIZE; offset++ ) {
-        if( !(pokefinder_impossible[page][offset/8] & 1 << (offset & 7)) ) {
-          [locations addObject:@{ @"bank": @(mapping->page_num),
-                                 @"offset": @(mapping->offset + offset) }];
-        }
-      }
-    }
-  }
-  [(PokeFinderContainerView *)[[self window] contentView]
-    updateWithCount:pokefinder_count locations:locations];
 }
 
 @end

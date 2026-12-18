@@ -75,42 +75,7 @@ static BOOL sparkle_updater_configured();
 static int dockEject = 0;
 static int didaktik80Snap = 0;
 static int if2Eject = 0;
-static int diskPlus3EjectA = 0;
-static int diskPlus3EjectB = 0;
-static int diskTrdosEjectA = 0;
-static int diskTrdosEjectB = 0;
-static int diskOpusEjectA = 0;
-static int diskOpusEjectB = 0;
-static int diskPlusDEjectA = 0;
-static int diskPlusDEjectB = 0;
-static int diskDiscipleEjectA = 0;
-static int diskDiscipleEjectB = 0;
-static int diskDidaktikEjectA = 0;
-static int diskDidaktikEjectB = 0;
-static BOOL diskPlus3FlipA = NO;
-static BOOL diskPlus3FlipB = NO;
-static BOOL diskTrDosFlipA = NO;
-static BOOL diskTrDosFlipB = NO;
-static BOOL diskOpusFlipA = NO;
-static BOOL diskOpusFlipB = NO;
-static BOOL diskPlusDFlipA = NO;
-static BOOL diskPlusDFlipB = NO;
-static BOOL diskDiscipleFlipA = NO;
-static BOOL diskDiscipleFlipB = NO;
-static BOOL diskDidaktikFlipA = NO;
-static BOOL diskDidaktikFlipB = NO;
-static BOOL diskPlus3WpA = NO;
-static BOOL diskPlus3WpB = NO;
-static BOOL diskTrDosWpA = NO;
-static BOOL diskTrDosWpB = NO;
-static BOOL diskOpusWpA = NO;
-static BOOL diskOpusWpB = NO;
-static BOOL diskPlusDWpA = NO;
-static BOOL diskPlusDWpB = NO;
-static BOOL diskDiscipleWpA = NO;
-static BOOL diskDiscipleWpB = NO;
-static BOOL diskDidaktikWpA = NO;
-static BOOL diskDidaktikWpB = NO;
+static BOOL diskLoadedA, diskLoadedB;
 static int record = 1;
 static int recordFromSnapshot = 1;
 static int play = 1;
@@ -207,15 +172,6 @@ get_microdrive_no( int tag ) {
   }
 
   return 0;
-}
-
-static int
-is_beta_active( void ) {
-  return ( machine_current->capabilities &
-                      LIBSPECTRUM_MACHINE_CAPABILITY_TRDOS_DISK ||
-           periph_is_active( PERIPH_TYPE_BETA128 ) ||
-           periph_is_active( PERIPH_TYPE_BETA128_PENTAGON ) ||
-           periph_is_active( PERIPH_TYPE_BETA128_PENTAGON_LATE ) );
 }
 
 @implementation FuseController
@@ -417,16 +373,16 @@ static const NSTimeInterval sparkle_updater_start_delay = 0.5;
 
 - (IBAction)cart_eject:(id)sender
 {
-  [[EmulationSessionController instance] pause];
-
-  if ( libspectrum_machine_capabilities( machine_current->machine ) &
-        LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_DOCK ) {
-    [[EmulationSessionController instance] dckEject];
-  } else {
-    [[EmulationSessionController instance] if2Eject];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  NSDictionary *machine = [session machineSnapshot];
+  if( machine ) {
+    if( [machine[@"capabilities"] unsignedLongLongValue] & LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_DOCK )
+      [session dckEject];
+    else
+      [session if2Eject];
   }
-
-  [[EmulationSessionController instance] unpause];
+  [session unpause];
 }
 
 - (IBAction)cart_open:(id)sender
@@ -436,10 +392,13 @@ static const NSTimeInterval sparkle_updater_start_delay = 0.5;
   NSArray *fileTypes;
   NSString *message;
 
-  [[EmulationSessionController instance] pause];
-
-  if ( libspectrum_machine_capabilities( machine_current->machine ) &
-        LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_DOCK ) {
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  NSDictionary *machine = [session machineSnapshot];
+  if( !machine ) { [session unpause]; return; }
+  BOOL timex = ( [machine[@"capabilities"] unsignedLongLongValue] &
+                 LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_DOCK ) != 0;
+  if( timex ) {
     message = @"Insert Timex dock cartridge";
     fileTypes = dckFileTypes;
   } else {
@@ -449,23 +408,14 @@ static const NSTimeInterval sparkle_updater_start_delay = 0.5;
 
   filename = cocoaui_openpanel_get_filename( message, fileTypes );
 
-  if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
-
-  if ( libspectrum_machine_capabilities( machine_current->machine ) &
-        LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_DOCK ) {
-    error = [[EmulationSessionController instance] dckInsert:filename];
-  } else {
-    error = [[EmulationSessionController instance] if2Insert:filename];
+  /* A modal chooser can process other AppKit events. Never redirect an
+     authorized cartridge to a different machine if the model changed. */
+  if( filename && [machine isEqual:[session machineSnapshot]] ) {
+    error = timex ? [session dckInsert:filename] : [session if2Insert:filename];
+    if( !error ) [self addRecentSnapshot:filename];
   }
-
-  if(error) goto error;
-
-  [self addRecentSnapshot:filename];
-
-error:
   free( filename );
-
-  [[EmulationSessionController instance] unpause];
+  [session unpause];
 }
 
 - (IBAction)dock_open:(id)sender
@@ -1288,6 +1238,7 @@ save_as_exit:
   [saveBinaryController release];
   [loadBinaryController release];
   [pokeFinderController release];
+  [pokeMemoryController release];
   [preferencesController release];
   [rollbackController release];
   [sparkleUpdaterController release];
@@ -1370,397 +1321,18 @@ save_as_exit:
   if2Eject = [active boolValue];
 }
 
-- (void)ui_menu_activate_media_disk:(NSNumber*)active
+- (void)updateDiskMenus:(NSArray *)drives
 {
-  [diskA setEnabled:[active boolValue]];
-  [diskB setEnabled:[active boolValue]];
-}
-
-- (void)ui_menu_activate_media_disk_plus3:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_plus3_a_eject:(NSNumber*)active
-{
-  diskPlus3EjectA = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_a_flip
-{
-  bool newValue = NO;
-
-  if( !machine_current ) {
-  } else if( machine_current->capabilities &
-               LIBSPECTRUM_MACHINE_CAPABILITY_PLUS3_DISK ) {
-    newValue = diskPlus3FlipA;
-  } else if( is_beta_active() ) {
-    newValue = diskTrDosFlipA;
-  } else if( periph_is_active( PERIPH_TYPE_OPUS ) ) {
-    newValue = diskOpusFlipA;
-  } else if( periph_is_active( PERIPH_TYPE_DISCIPLE ) ) {
-    newValue = diskDiscipleFlipA;
-  } else if( periph_is_active( PERIPH_TYPE_DIDAKTIK80 ) ) {
-    newValue = diskDidaktikFlipA;
-  } else {
-    newValue = diskPlusDFlipA;
-  }
-
-  [diskFlipA setState:!newValue];
-}
-
-- (void)ui_menu_activate_media_disk_b_flip
-{
-  bool newValue = NO;
-
-  if( !machine_current ) {
-  } else if( machine_current->capabilities &
-               LIBSPECTRUM_MACHINE_CAPABILITY_PLUS3_DISK ) {
-    newValue = diskPlus3FlipB;
-  } else if( is_beta_active() ) {
-    newValue = diskTrDosFlipB;
-  } else if( periph_is_active( PERIPH_TYPE_OPUS ) ) {
-    newValue = diskOpusFlipB;
-  } else if( periph_is_active( PERIPH_TYPE_DISCIPLE ) ) {
-    newValue = diskDiscipleFlipB;
-  } else if( periph_is_active( PERIPH_TYPE_DIDAKTIK80 ) ) {
-    newValue = diskDidaktikFlipB;
-  } else {
-    newValue = diskPlusDFlipB;
-  }
-
-  [diskFlipB setState:!newValue];
-}
-
-- (void)ui_menu_activate_media_disk_a_wp_set
-{
-  bool newValue = NO;
-
-  if( !machine_current ) {
-  } else if( machine_current->capabilities &
-               LIBSPECTRUM_MACHINE_CAPABILITY_PLUS3_DISK ) {
-    newValue = diskPlus3WpA;
-  } else if( is_beta_active() ) {
-    newValue = diskTrDosWpA;
-  } else if( periph_is_active( PERIPH_TYPE_OPUS ) ) {
-    newValue = diskOpusWpA;
-  } else if( periph_is_active( PERIPH_TYPE_DISCIPLE ) ) {
-    newValue = diskDiscipleWpA;
-  } else if( periph_is_active( PERIPH_TYPE_DIDAKTIK80 ) ) {
-    newValue = diskDidaktikWpA;
-  } else {
-    newValue = diskPlusDWpA;
-  }
-
-  [diskWpA setState:newValue];
-}
-
-- (void)ui_menu_activate_media_disk_b_wp_set
-{
-  bool newValue = NO;
-
-  if( !machine_current ) {
-  } else if( machine_current->capabilities &
-               LIBSPECTRUM_MACHINE_CAPABILITY_PLUS3_DISK ) {
-    newValue = diskPlus3WpB;
-  } else if( is_beta_active() ) {
-    newValue = diskTrDosWpB;
-  } else if( periph_is_active( PERIPH_TYPE_OPUS ) ) {
-    newValue = diskOpusWpB;
-  } else if( periph_is_active( PERIPH_TYPE_DISCIPLE ) ) {
-    newValue = diskDiscipleWpB;
-  } else if( periph_is_active( PERIPH_TYPE_DIDAKTIK80 ) ) {
-    newValue = diskDidaktikWpB;
-  } else {
-    newValue = diskPlusDWpB;
-  }
-
-  [diskWpB setState:newValue];
-}
-
-- (void)ui_menu_activate_media_disk_plus3_a_flip:(NSNumber*)active
-{
-  diskPlus3FlipA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_flip];
-}
-
-- (void)ui_menu_activate_media_disk_plus3_a_wp_set:(NSNumber*)active
-{
-  diskPlus3WpA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_plus3_b:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_plus3_b_eject:(NSNumber*)active
-{
-  diskPlus3EjectB = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_plus3_b_flip:(NSNumber*)active
-{
-  diskPlus3FlipB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_flip];
-}
-
-- (void)ui_menu_activate_media_disk_plus3_b_wp_set:(NSNumber*)active
-{
-  diskPlus3WpB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_beta:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_beta_a:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_beta_a_eject:(NSNumber*)active
-{
-  diskTrdosEjectA = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_beta_a_flip:(NSNumber*)active
-{
-  diskTrDosFlipA = [active boolValue]; 
-  [self ui_menu_activate_media_disk_a_flip];
-}
-
-- (void)ui_menu_activate_media_disk_beta_a_wp_set:(NSNumber*)active
-{
-  diskTrDosWpA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_beta_b:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_beta_b_eject:(NSNumber*)active
-{
-  diskTrdosEjectB = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_beta_b_flip:(NSNumber*)active
-{
-  diskTrDosFlipB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_flip];
-}
-
-- (void)ui_menu_activate_media_disk_beta_b_wp_set:(NSNumber*)active
-{
-  diskTrDosWpB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_opus:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_opus_a:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_opus_a_eject:(NSNumber*)active
-{
-  diskOpusEjectA = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_opus_a_flip:(NSNumber*)active
-{
-  diskOpusFlipA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_flip];
-}
-
-- (void)ui_menu_activate_media_opus_a_wp_set:(NSNumber*)active
-{
-  diskOpusWpA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_opus_b:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_opus_b_eject:(NSNumber*)active
-{
-  diskOpusEjectB = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_opus_b_flip:(NSNumber*)active
-{
-  diskOpusFlipB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_flip];
-}
-
-- (void)ui_menu_activate_media_opus_b_wp_set:(NSNumber*)active
-{
-  diskOpusWpB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_plusd:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_plusd_a:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_plusd_a_eject:(NSNumber*)active
-{
-  diskPlusDEjectA = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_plusd_a_flip:(NSNumber*)active
-{
-  diskPlusDFlipA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_flip];
-}
-
-- (void)ui_menu_activate_media_plusd_a_wp_set:(NSNumber*)active
-{
-  diskPlusDWpA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_plusd_b:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_plusd_b_eject:(NSNumber*)active
-{
-  diskPlusDEjectB = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_plusd_b_flip:(NSNumber*)active
-{
-  diskPlusDFlipB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_flip];
-}
-
-- (void)ui_menu_activate_media_plusd_b_wp_set:(NSNumber*)active
-{
-  diskPlusDWpB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_disciple:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_disciple_a:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_disciple_a_eject:(NSNumber*)active
-{
-  diskDiscipleEjectA = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_disciple_a_flip:(NSNumber*)active
-{
-  diskDiscipleFlipA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_flip];
-}
-
-- (void)ui_menu_activate_media_disciple_a_wp_set:(NSNumber*)active
-{
-  diskDiscipleWpA = [active boolValue];
-
-  [self ui_menu_activate_media_disk_a_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_disciple_b:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_disciple_b_eject:(NSNumber*)active
-{
-  diskDiscipleEjectB = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_disciple_b_flip:(NSNumber*)active
-{
-  diskDiscipleFlipB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_flip];
-}
-
-- (void)ui_menu_activate_media_disciple_b_wp_set:(NSNumber*)active
-{
-  diskDiscipleWpB = [active boolValue];
-
-  [self ui_menu_activate_media_disk_b_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_didaktik:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_didaktik_a:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_didaktik_a_eject:(NSNumber*)active
-{
-  diskDidaktikEjectA = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_didaktik_a_flip:(NSNumber*)active
-{
-  diskDidaktikFlipA = [active boolValue];
-  
-  [self ui_menu_activate_media_disk_a_flip];
-}
-
-- (void)ui_menu_activate_media_didaktik_a_wp_set:(NSNumber*)active
-{
-  diskDidaktikWpA = [active boolValue];
-  
-  [self ui_menu_activate_media_disk_a_wp_set];
-}
-
-- (void)ui_menu_activate_media_disk_didaktik_b:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_disk_didaktik_b_eject:(NSNumber*)active
-{
-  diskDidaktikEjectB = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_disk_didaktik_b_flip:(NSNumber*)active
-{
-  diskDidaktikFlipB = [active boolValue];
-  
-  [self ui_menu_activate_media_disk_b_flip];
-}
-
-- (void)ui_menu_activate_media_didaktik_b_wp_set:(NSNumber*)active
-{
-  diskDidaktikWpB = [active boolValue];
-  
-  [self ui_menu_activate_media_disk_b_wp_set];
+  if( [[EmulationSessionController instance] isStopping] ) return;
+  NSDictionary *a = drives[0], *b = drives[1];
+  diskA.enabled = [a[@"enabled"] boolValue];
+  diskB.enabled = [b[@"enabled"] boolValue];
+  diskLoadedA = diskA.enabled && [a[@"loaded"] boolValue];
+  diskLoadedB = diskB.enabled && [b[@"loaded"] boolValue];
+  diskFlipA.state = diskLoadedA && [a[@"flipped"] boolValue];
+  diskFlipB.state = diskLoadedB && [b[@"flipped"] boolValue];
+  diskWpA.state = diskLoadedA && [a[@"protected"] boolValue];
+  diskWpB.state = diskLoadedB && [b[@"protected"] boolValue];
 }
 
 - (void)ui_menu_activate_media_ide:(NSNumber*)active
@@ -2072,16 +1644,14 @@ save_as_exit:
   case 152:
   case 153:
   case 154:
-    return diskPlus3EjectA || diskTrdosEjectA || diskOpusEjectA ||
-      diskPlusDEjectA || diskDiscipleEjectA || diskDidaktikEjectA ? YES : NO;
+    return diskLoadedA;
     break;
   case 160:
   case 161:
   case 162:
   case 163:
   case 164:
-    return diskPlus3EjectB || diskTrdosEjectB || diskOpusEjectB ||
-      diskPlusDEjectB || diskDiscipleEjectB || diskDidaktikEjectB ? YES : NO;
+    return diskLoadedB;
     break;
   case 170:
     return movieRecord == 0 ? NO : YES;
@@ -2266,37 +1836,30 @@ save_as_exit:
   char *filename = NULL;
   NSArray *fileTypes;
   NSString *message;
-  ui_media_drive_info_t *drive_info = NULL;
-
-  [[EmulationSessionController instance] pause];
- 
-  if( machine_current->capabilities &
-               LIBSPECTRUM_MACHINE_CAPABILITY_PLUS3_DISK ) {
-    fileTypes = plus3FileTypes;
-  } else if( is_beta_active() ) {
-    fileTypes = betaFileTypes;
-  } else if( periph_is_active( PERIPH_TYPE_OPUS ) ) {
-    fileTypes = opusFileTypes;
-  } else if( periph_is_active( PERIPH_TYPE_DIDAKTIK80 ) ) {
-    fileTypes = didaktikFileTypes;
-  } else {
-    fileTypes = plusdFileTypes;
-  }
-
-  drive_info = cocoaui_find_disk_drive( drive );
-  if( !drive_info ) {
-    [[EmulationSessionController instance] unpause];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  NSDictionary *info = [session diskSnapshot:drive];
+  if( ![info[@"enabled"] boolValue] ) {
+    [session unpause];
     return;
   }
-  message = [NSString stringWithFormat:@"Insert %s", drive_info->name];
+  switch( [info[@"controller"] intValue] ) {
+  case FUSE_DISK_CONTROLLER_PLUS3: fileTypes = plus3FileTypes; break;
+  case FUSE_DISK_CONTROLLER_BETA: fileTypes = betaFileTypes; break;
+  case FUSE_DISK_CONTROLLER_OPUS: fileTypes = opusFileTypes; break;
+  case FUSE_DISK_CONTROLLER_DIDAKTIK: fileTypes = didaktikFileTypes; break;
+  default: fileTypes = plusdFileTypes; break;
+  }
+  message = [NSString stringWithFormat:@"Insert %@", info[@"name"]];
 
   filename = cocoaui_openpanel_get_filename( message, fileTypes );
 
   if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
 
-  [self addRecentSnapshot:filename];
-
-  [[EmulationSessionController instance] diskInsert:filename inDrive:drive];
+  if( [info isEqual:[session diskSnapshot:drive]] ) {
+    [self addRecentSnapshot:filename];
+    [session diskInsert:filename inDrive:drive];
+  }
 
   free( filename );
 
@@ -2390,56 +1953,6 @@ save_as_exit:
   [[EmulationSessionController instance] unpause];
 
   return error;
-}
-
--(int) diskWrite:(int)which saveAs:(bool)saveas
-{
-  char *filename = NULL;
-  NSArray *fileTypes;
-  int err;
-  ui_media_drive_info_t *drive_info = NULL;
-  
-  [[EmulationSessionController instance] pause];
-  
-  if( machine_current->capabilities &
-               LIBSPECTRUM_MACHINE_CAPABILITY_PLUS3_DISK ) {
-    fileTypes = @[@"dsk"];
-  } else if( is_beta_active() ) {
-    fileTypes = @[@"trd", @"scl", @"udi", @"fdi"];
-  } else if( periph_is_active( PERIPH_TYPE_DIDAKTIK80 ) ) {
-    fileTypes = @[@"d40", @"d80"];
-  } else if( periph_is_active( PERIPH_TYPE_OPUS ) ) {
-    fileTypes = @[@"opd", @"opu", @"dsk"];
-  } else {
-    fileTypes = @[@"mgt", @"img"];
-  }
-  
-  drive_info = cocoaui_find_disk_drive( which );
-  if( !drive_info )  { [[EmulationSessionController instance] unpause]; return 1; }
-
-  if( drive_info->fdd->disk.filename == NULL )
-    saveas = YES;
-  
-  if( saveas == YES ) {
-    NSString *title = [NSString stringWithFormat:@"Write %s As", drive_info->name];
-    filename = cocoaui_savepanel_get_filename( title, fileTypes );
-    
-    if( !filename ) { [[EmulationSessionController instance] unpause]; return 1; }
-  }
-  
-  /* We will be calling this from the Emulator thread */
-  err = ui_media_drive_save_with_filename( drive_info, filename );
-  
-  /* The disk owns its filename copy. Only release the chooser allocation,
-     and do not add failed saves to recent files. */
-  if( !err && drive_info->fdd->disk.filename )
-    [self addRecentSnapshotWithString:@(drive_info->fdd->disk.filename)];
-
-  if( saveas == YES ) free( filename );
-  
-  [[EmulationSessionController instance] unpause];
-  
-  return err;
 }
 
 -(int) if1MdrWrite:(int)which saveAs:(bool)saveas
@@ -2830,244 +2343,11 @@ ui_menu_activate( ui_menu_item item, int active )
     method = @selector(ui_menu_activate_media_cartridge_if2_eject:);
     break;
 
-  case UI_MENU_ITEM_MEDIA_DISK:
-    method = @selector(ui_menu_activate_media_disk:);
-    break;
+  case UI_MENU_ITEM_MEDIA_DISK ... UI_MENU_ITEM_MEDIA_DISK_OPUS_2_WP_SET:
+    /* The core may still be inside a host operation. Never query it here. */
+    cocoa_invalidate_disk_menus();
+    return 0;
 
-  case UI_MENU_ITEM_MEDIA_DISK_PLUS3:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUS3_A_EJECT:
-    method = @selector(ui_menu_activate_media_disk_plus3_a_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUS3_A_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_plus3_a_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUS3_A_WP_SET:
-    method = @selector(ui_menu_activate_media_disk_plus3_a_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUS3_B:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUS3_B_EJECT:
-    method = @selector(ui_menu_activate_media_disk_plus3_b_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUS3_B_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_plus3_b_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUS3_B_WP_SET:
-    method = @selector(ui_menu_activate_media_disk_plus3_b_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA:
-    method = @selector(ui_menu_activate_media_disk_beta:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_A:
-    method = @selector(ui_menu_activate_media_disk_beta_a:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_A_EJECT:
-    method = @selector(ui_menu_activate_media_disk_beta_a_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_A_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_beta_a_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_A_WP_SET:
-    method = @selector(ui_menu_activate_media_disk_beta_a_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_B:
-    method = @selector(ui_menu_activate_media_disk_beta_b:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_B_EJECT:
-    method = @selector(ui_menu_activate_media_disk_beta_b_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_B_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_beta_b_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_B_WP_SET:
-    method = @selector(ui_menu_activate_media_disk_beta_b_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_C:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_C_EJECT:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_C_FLIP_SET:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_C_WP_SET:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_D:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_D_EJECT:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_D_FLIP_SET:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_BETA_D_WP_SET:
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS:
-    method = @selector(ui_menu_activate_media_disk_opus:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS_1:
-    method = @selector(ui_menu_activate_media_disk_opus_a:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS_1_EJECT:
-    method = @selector(ui_menu_activate_media_disk_opus_a_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS_1_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_opus_a_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS_1_WP_SET:
-    method = @selector(ui_menu_activate_media_opus_a_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS_2:
-    method = @selector(ui_menu_activate_media_disk_opus_b:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS_2_EJECT:
-    method = @selector(ui_menu_activate_media_disk_opus_b_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS_2_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_opus_b_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_OPUS_2_WP_SET:
-    method = @selector(ui_menu_activate_media_opus_b_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD:
-    method = @selector(ui_menu_activate_media_disk_plusd:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD_1:
-    method = @selector(ui_menu_activate_media_disk_plusd_a:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD_1_EJECT:
-    method = @selector(ui_menu_activate_media_disk_plusd_a_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD_1_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_plusd_a_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD_1_WP_SET:
-    method = @selector(ui_menu_activate_media_plusd_a_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD_2:
-    method = @selector(ui_menu_activate_media_disk_plusd_b:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD_2_EJECT:
-    method = @selector(ui_menu_activate_media_disk_plusd_b_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD_2_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_plusd_b_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_PLUSD_2_WP_SET:
-    method = @selector(ui_menu_activate_media_plusd_b_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE:
-    method = @selector(ui_menu_activate_media_disk_disciple:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_1:
-    method = @selector(ui_menu_activate_media_disk_disciple_a:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_1_EJECT:
-    method = @selector(ui_menu_activate_media_disk_disciple_a_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_1_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_disciple_a_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_1_WP_SET:
-    method = @selector(ui_menu_activate_media_disciple_a_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_2:
-    method = @selector(ui_menu_activate_media_disk_disciple_b:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_2_EJECT:
-    method = @selector(ui_menu_activate_media_disk_disciple_b_eject:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_2_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_disciple_b_flip:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DISCIPLE_2_WP_SET:
-    method = @selector(ui_menu_activate_media_disciple_b_wp_set:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK:
-    method = @selector(ui_menu_activate_media_disk_didaktik:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK_A:
-    method = @selector(ui_menu_activate_media_disk_didaktik_a:);
-    break;
-
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK_A_EJECT:
-    method = @selector(ui_menu_activate_media_disk_didaktik_a_eject:);
-    break;
-      
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK_A_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_didaktik_a_flip:);
-    break;
-      
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK_A_WP_SET:
-    method = @selector(ui_menu_activate_media_didaktik_a_wp_set:);
-    break;
-      
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK_B:
-    method = @selector(ui_menu_activate_media_disk_didaktik_b:);
-    break;
-      
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK_B_EJECT:
-    method = @selector(ui_menu_activate_media_disk_didaktik_b_eject:);
-    break;
-      
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK_B_FLIP_SET:
-    method = @selector(ui_menu_activate_media_disk_didaktik_b_flip:);
-    break;
-      
-  case UI_MENU_ITEM_MEDIA_DISK_DIDAKTIK_B_WP_SET:
-    method = @selector(ui_menu_activate_media_didaktik_b_wp_set:);
-    break;
-      
   case UI_MENU_ITEM_RECORDING:
     method = @selector(ui_menu_activate_recording:);
     break;

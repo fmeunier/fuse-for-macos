@@ -31,7 +31,6 @@
   IBOutlet NSArrayController *trainersController;
 }
 - (void)showWindow:(id)sender;
-- (void)addObjectToPokeList:(NSDictionary*)poke;
 
 @property (retain,getter=trainersController,readonly) NSArrayController *trainersController;
 @end

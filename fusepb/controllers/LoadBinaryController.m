@@ -24,18 +24,10 @@
 */
 
 #include <config.h>
-#include <string.h>
 
 #import "LoadBinaryController.h"
 #import "BinaryDataContainerView.h"
 #import "EmulationSessionController.h"
-
-#include "memory_pages.h"
-#include "spectrum.h"
-#include <libspectrum.h>
-#include "utils.h"
-
-static utils_file u_file;
 
 @implementation LoadBinaryController
 
@@ -65,13 +57,12 @@ static utils_file u_file;
 - (IBAction)apply:(id)sender
 {
   BinaryDataContainerView *view = (id)[[self window] contentView];
-  size_t i, length = [view lengthValue];
-  libspectrum_word start = (libspectrum_word)[view startValue];
-
-  if( ![view canApply] || !u_file.buffer || length > u_file.length ) return;
-
-  for( i = 0; i < length; i++ )
-    writebyte_internal( (libspectrum_word)(start + i), u_file.buffer[i] );
+  if( ![view canApply] ) return;
+  if( ![[EmulationSessionController instance] transferBinary:view.filename start:view.startValue
+                                                    length:view.lengthValue load:YES] ) {
+    NSBeep();
+    return;
+  }
 
   [self cancel:self];
 }
@@ -90,8 +81,6 @@ static utils_file u_file;
   [super showWindow:sender];
   [NSApp runModalForWindow:[self window]];
   [[self window] orderOut:nil];
-  utils_close_file( &u_file );
-  memset( &u_file, 0, sizeof( u_file ) );
   [[EmulationSessionController instance] unpause];
 }
 
@@ -101,14 +90,14 @@ static utils_file u_file;
   [panel setAllowsMultipleSelection:NO];
   [panel setCanChooseDirectories:NO];
   if( [panel runModal] == NSModalResponseOK ) {
-    utils_file new_file;
-    NSString *path = [[panel URL] path];
-
-    if( utils_read_file( [path fileSystemRepresentation], &new_file ) ) return;
-    utils_close_file( &u_file );
-    u_file = new_file;
+    NSNumber *size = nil;
+    NSError *error = nil;
+    if( ![panel.URL getResourceValue:&size forKey:NSURLFileSizeKey error:&error] ) {
+      [NSApp presentError:error];
+      return;
+    }
     [(BinaryDataContainerView *)[[self window] contentView]
-      selectFile:path importLength:@(new_file.length)];
+      selectFile:panel.URL.path importLength:size];
   }
 }
 

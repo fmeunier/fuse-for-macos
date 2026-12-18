@@ -24,111 +24,64 @@
 */
 
 #import "MemoryBrowserController.h"
-
 #import "EmulationSessionController.h"
-
-#include "memory_pages.h"
 
 @implementation MemoryBrowserController
 
-id notificationObserver;
-
 - (id)init
 {
-  tableContents = nil;
   self = [super initWithWindowNibName:@"MemoryBrowser"];
-
   [self setWindowFrameAutosaveName:@"MemoryBrowserWindow"];
-
   return self;
-}
-
-- (void)dealloc
-{
-  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-  [nc removeObserver:notificationObserver];
-
-  [super dealloc];
 }
 
 - (void)showWindow:(id)sender
 {
-  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-  NSOperationQueue *mainQueue = [NSOperationQueue mainQueue];
-  size_t i, j;
-  NSString *address;
-  NSMutableString *hex, *data;
+  EmulationSessionController *session = [EmulationSessionController instance];
+  if( snapshot || [session isStopping] ) return;
 
-  notificationObserver =
-    [nc addObserverForName:@"NSWindowWillCloseNotification"
-                    object:[self window]
-                     queue:mainQueue
-                usingBlock:^(NSNotification *note) {
-                  [nc removeObserver:notificationObserver];
-                
-                  [NSApp stopModal];
-                
-                  [tableContents removeAllObjects];
-                
-                  [tableContents release];
-                
-                  tableContents = nil;
-                
-                  [memoryBrowser reloadData];
-                
-                  [[EmulationSessionController instance] unpause];
-                }];
-  
-  [[EmulationSessionController instance] pause];
-
-  tableContents = [NSMutableArray arrayWithCapacity:0xfff];
-
-  [tableContents retain];
-
-  for( i = 0; i<= 0xfff; i++ ) {
-    address = [NSString stringWithFormat:@"%04lX", i * 0x10];
-
-    hex = [NSMutableString stringWithCapacity:64];
-    data = [NSMutableString stringWithCapacity:20];
-
-    for( j = 0; j < 0x10; j++ ) {
-      libspectrum_byte b = readbyte_internal( (i * 0x10) + j );
-
-      [hex appendFormat:@"%02X ", b ];
-      [data appendFormat:@"%c", ( b >= 32 && b < 127 ) ? b : '.' ];
-    }
-
-    [tableContents addObject:
-      @{@"address": address, @"data": data, @"hex": hex}
-    ];
+  [session pause];
+  snapshot = [[session mappedMemorySnapshot] retain];
+  if( snapshot.length == 0x10000 ) {
+    [super showWindow:sender];
+    [memoryBrowser reloadData];
+    [NSApp runModalForWindow:self.window];
   }
-
-  [super showWindow:sender];
-
+  [snapshot release];
+  snapshot = nil;
   [memoryBrowser reloadData];
-  
-  [NSApp runModalForWindow:[self window]];
+  [session unpause];
 }
 
-- (int)numberOfRowsInTableView:(NSTableView *)table
+- (void)windowWillClose:(NSNotification *)notification
 {
-  if( tableContents != nil )
-    return [tableContents count];
-    
-  return 0;
+  if( NSApp.modalWindow == self.window ) [NSApp stopModal];
 }
 
-- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)col row:(int)row
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table
 {
-  id record, value;
-	
-  NSParameterAssert(row >= 0 && row < [tableContents count]);
-  record = [tableContents objectAtIndex:row];
-  value = [record valueForKey:[col identifier]];
-  return value;
+  return (NSInteger)( snapshot.length / 16 );
 }
 
-- (BOOL)tableView:(NSTableView *)aTableView shouldSelectRow:(int)rowIndex
+- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)col row:(NSInteger)row
+{
+  if( row < 0 || row >= [self numberOfRowsInTableView:table] ) return nil;
+  NSUInteger address = (NSUInteger)row * 16;
+  if( [col.identifier isEqualToString:@"address"] )
+    return [NSString stringWithFormat:@"%04lX", (unsigned long)address];
+
+  const unsigned char *bytes = snapshot.bytes;
+  BOOL hex = [col.identifier isEqualToString:@"hex"];
+  NSMutableString *text = [NSMutableString stringWithCapacity:hex ? 48 : 16];
+  for( NSUInteger i = address; i < address + 16; i++ ) {
+    unsigned char b = bytes[i];
+    if( hex ) [text appendFormat:@"%02X ", b];
+    else [text appendFormat:@"%c", b >= 32 && b < 127 ? b : '.'];
+  }
+  return text;
+}
+
+- (BOOL)tableView:(NSTableView *)aTableView shouldSelectRow:(NSInteger)rowIndex
 {
   return NO;
 }

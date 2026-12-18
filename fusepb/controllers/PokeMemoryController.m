@@ -27,102 +27,79 @@
 
 #import "EmulationSessionController.h"
 
-#include "pokefinder/pokemem.h"
-
-static void trainer_add( gpointer data, gpointer user_data );
-
 @implementation PokeMemoryController
-
-id notificationObserver;
 
 - (id)init
 {
-  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-  NSOperationQueue *mainQueue = [NSOperationQueue mainQueue];
-  
-  [super init];
-
   self = [super initWithWindowNibName:@"PokeMemory"];
-
-  [self setWindowFrameAutosaveName:@"PokeMemoryWindow"];
-  
-  notificationObserver =
-    [nc addObserverForName:@"NSWindowWillCloseNotification"
-                    object:[self window]
-                     queue:mainQueue
-                usingBlock:^(NSNotification *note) {
-                  [NSApp stopModal];
-                
-                  for( NSMutableDictionary* trainerModel in [trainersController content] ) {
-                    trainer_t* trainer =
-                      (trainer_t*)[[trainerModel valueForKey:@"trainerVal"] pointerValue];
-                    if( [[trainerModel valueForKey:@"active"] longValue] == NSOnState ) {
-                      pokemem_trainer_activate( trainer );
-                    } else {
-                      pokemem_trainer_deactivate( trainer );
-                    }
-                  }
-                  
-                  [trainersController setContent:nil];
-                  
-                  [trainers reloadData];
-                
-                  [[EmulationSessionController instance] unpause];
-                }];
-  
-  [self setWindowFrameAutosaveName:@"PokeMemoryWindow"];
-  
-  [trainersController setAvoidsEmptySelection:NO];
-  [trainersController setSelectsInsertedObjects:NO];
-  
+  if( self ) [self setWindowFrameAutosaveName:@"PokeMemoryWindow"];
   return self;
 }
 
-- (void)dealloc
+- (void)windowWillClose:(NSNotification *)notification
 {
-  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-  [nc removeObserver:notificationObserver];
+  [NSApp stopModal];
+}
 
-  [super dealloc];
+- (int)byteForTrainer:(NSString *)name
+{
+  NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+  alert.messageText = name;
+  alert.informativeText = @"Enter a value from 0 to 255.";
+  NSTextField *field = [[[NSTextField alloc] initWithFrame:NSMakeRect( 0, 0, 160, 24 )] autorelease];
+  alert.accessoryView = field;
+  [alert addButtonWithTitle:@"Apply"];
+  [alert addButtonWithTitle:@"Cancel"];
+  alert.window.initialFirstResponder = field;
+  while( [alert runModal] == NSAlertFirstButtonReturn ) {
+    NSScanner *scanner = [NSScanner scannerWithString:field.stringValue];
+    int value;
+    if( [scanner scanInt:&value] && scanner.isAtEnd && value >= 0 && value <= 255 ) return value;
+    NSBeep();
+  }
+  return -1;
+}
+
+- (BOOL)tableView:(NSTableView *)table shouldEditTableColumn:(NSTableColumn *)column row:(NSInteger)row
+{
+  return ![trainersController.arrangedObjects[row][@"disabled"] boolValue];
 }
 
 - (void)showWindow:(id)sender
 {
-  [[EmulationSessionController instance] pause];
-
-  if( trainer_list ) {
-    g_slist_foreach( trainer_list, trainer_add, self );
+  if( self.window.isVisible ) return;
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  NSArray *snapshot = [[session trainerSnapshot] retain];
+  if( snapshot ) {
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:snapshot.count];
+    for( NSDictionary *entry in snapshot )
+      [rows addObject:[NSMutableDictionary dictionaryWithDictionary:entry]];
+    [trainersController setContent:rows];
+    [super showWindow:sender];
+    [trainers reloadData];
+    [NSApp runModalForWindow:self.window];
+    for( NSDictionary *row in rows ) {
+      NSUInteger index = [row[@"index"] unsignedIntegerValue];
+      BOOL enabled = [row[@"active"] boolValue];
+      if( [row[@"disabled"] boolValue] || enabled == [snapshot[index][@"active"] boolValue] ) continue;
+      int value = -1;
+      if( enabled && [row[@"asksValue"] boolValue] ) {
+        value = [self byteForTrainer:row[@"trainer"]];
+        if( value < 0 ) continue;
+      }
+      if( ![session setTrainer:index generation:[row[@"generation"] unsignedLongLongValue]
+                       enabled:enabled value:value] ) {
+        NSBeep();
+        break;
+      }
+    }
+    [trainersController setContent:nil];
+    [snapshot release];
   }
-
-  [super showWindow:sender];
-
-  [trainers reloadData];
-  
-  [NSApp runModalForWindow:[self window]];
-}
-
-- (void)addObjectToPokeList:(NSDictionary*)poke
-{
-  [trainersController addObject:poke];
+  [session unpause];
 }
 
 @synthesize trainersController;
 
 @end
-
-static void
-trainer_add( gpointer data, gpointer user_data )
-{
-  PokeMemoryController *controller = user_data;
-  trainer_t *trainer = data;
-
-  if( !trainer ) return;
-
-  NSNumber *active = [NSNumber numberWithLong:(trainer->active ? NSOnState : NSOffState)];
-  NSString *name = [NSString stringWithUTF8String:trainer->name];
-
-  NSMutableDictionary *trainerModel =
-    [NSMutableDictionary dictionaryWithDictionary:@{@"active" : active, @"trainer" : name,
-                                                    @"trainerVal" : [NSValue valueWithPointer:trainer]}];
-  [controller addObjectToPokeList:trainerModel];
-}

@@ -11,6 +11,7 @@
 #include "main.h"
 #include "fuse-filesystem.h"
 #include "fuse-host-input.h"
+#include "fuse-host-memory.h"
 #include "fuse-host-media.h"
 #include "HostLaunchFiles.h"
 #include "memory_pages.h"
@@ -363,13 +364,42 @@ check_storage( cocoa_startup_dispatch *dispatch, const char *device )
   }
 }
 
+@interface Emulator (DiskMenuProbe)
+- (void)publishDiskMenusIfNeeded;
+@end
+
+static void
+check_disk_menus( Emulator *worker )
+{
+  NSDictionary *a = [worker diskSnapshot:0], *b = [worker diskSnapshot:1];
+  [worker publishDiskMenusIfNeeded];
+  dispatch_sync( dispatch_get_main_queue(), ^{
+    FuseController *controller = [FuseController singleton];
+    for( NSString *suffix in @[ @"A", @"B" ] ) {
+      NSDictionary *drive = [suffix isEqual:@"A"] ? a : b;
+      NSMenuItem *parent = [controller valueForKey:[@"disk" stringByAppendingString:suffix]];
+      NSMenuItem *flip = [controller valueForKey:[@"diskFlip" stringByAppendingString:suffix]];
+      NSMenuItem *wp = [controller valueForKey:[@"diskWp" stringByAppendingString:suffix]];
+      assert( parent && flip && wp && parent.enabled == [drive[@"enabled"] boolValue] );
+      BOOL loaded = parent.enabled && [drive[@"loaded"] boolValue];
+      assert( [(id<NSMenuItemValidation>)controller validateMenuItem:flip] == loaded );
+      assert( flip.state == ( loaded && [drive[@"flipped"] boolValue] ) );
+      assert( wp.state == ( loaded && [drive[@"protected"] boolValue] ) );
+    }
+  });
+}
+
 static void
 check_generic_disk( cocoa_startup_dispatch *dispatch, const char *mode )
 {
   const char *path = getenv( "FUSE_TEST_DISK" );
   fuse_disk_controller controller;
   fuse_disk_drive_info *info = NULL;
+  Emulator *worker = [Emulator instance];
+  assert( ![worker diskSnapshot:-1] && ![worker diskSnapshot:2] );
   if( !strcmp( mode, "disk-inactive" ) ) {
+    assert( [[worker diskSnapshot:0] isEqual:@{}] && [[worker diskSnapshot:1] isEqual:@{}] );
+    check_disk_menus( worker );
     assert( cocoa_stage_launch_file( dispatch->actions, path ) == FUSE_HOST_OPERATION_INVALID_ARGUMENT );
     assert( cocoa_dispatch_startup( dispatch ) == FUSE_HOST_OPERATION_MEDIA_ERROR );
     assert( dispatch->actions->cursor == COCOA_START_PLUSD );
@@ -388,7 +418,21 @@ check_generic_disk( cocoa_startup_dispatch *dispatch, const char *mode )
   assert( cocoa_dispatch_startup( dispatch ) == FUSE_HOST_OPERATION_OK );
   assert( fuse_host_copy_disk_drive_info( controller, 0, &info ) == FUSE_HOST_OPERATION_OK );
   assert( info->available && info->loaded && info->filename && !strcmp( info->filename, path ) );
+  NSDictionary *a = [worker diskSnapshot:0], *b = [worker diskSnapshot:1];
+  assert( [a[@"controller"] isEqual:@(controller)] && [a[@"name"] isEqual:@(info->name)] );
+  assert( [a[@"enabled"] boolValue] && [a[@"loaded"] boolValue] );
+  assert( b && ![b[@"loaded"] boolValue] );
+  BOOL flipped = info->flipped, protected = info->write_protected;
   fuse_disk_drive_info_free( info );
+  check_disk_menus( worker );
+  [worker diskFlip:0 side:!flipped];
+  [worker diskWriteProtect:0 protect:!protected];
+  NSDictionary *changed = [worker diskSnapshot:0];
+  assert( [changed[@"flipped"] boolValue] != flipped );
+  assert( [changed[@"protected"] boolValue] != protected );
+  assert( [a[@"flipped"] boolValue] == flipped && [a[@"protected"] boolValue] == protected );
+  assert( [[worker diskSnapshot:1] isEqual:b] );
+  check_disk_menus( worker );
   if( controller == FUSE_DISK_CONTROLLER_BETA || controller == FUSE_DISK_CONTROLLER_PLUS3 )
     assert( requests > before ); /* The autoload hook reset the machine. */
 }
@@ -419,11 +463,19 @@ check_dock( cocoa_startup_dispatch *dispatch, const char *mode )
   settings_info *actual = NULL;
   const char *path = dispatch->actions->argument[COCOA_START_DOCK];
   assert( path );
+  NSDictionary *before = [[Emulator instance] machineSnapshot];
   if( timex ) assert( fuse_host_select_machine( "ts2068" ) == FUSE_HOST_OPERATION_OK );
   assert( cocoa_dispatch_startup( dispatch ) == ( missing ? FUSE_HOST_OPERATION_MEDIA_ERROR :
                                                             FUSE_HOST_OPERATION_OK ) );
   assert( fuse_host_copy_settings( &actual ) == FUSE_HOST_OPERATION_OK );
   assert( !strcmp( actual->start_machine, missing ? "48" : timex ? "ts2068" : "2068" ) );
+  NSDictionary *current = [[Emulator instance] machineSnapshot];
+  assert( [before[@"id"] isEqual:@"48"] );
+  assert( [current[@"id"] isEqual:@(actual->start_machine)] );
+  assert( [current[@"type"] intValue] == ( missing ? LIBSPECTRUM_MACHINE_48 :
+    timex ? LIBSPECTRUM_MACHINE_TS2068 : LIBSPECTRUM_MACHINE_TC2068 ) );
+  assert( !!( [current[@"capabilities"] unsignedLongLongValue] &
+              LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_DOCK ) == !missing );
   fuse_host_free_settings( actual );
   assert( fuse_host_copy_cartridge_info( FUSE_CARTRIDGE_TIMEX_DOCK, &info ) == FUSE_HOST_OPERATION_OK );
   assert( !!info->available == !missing && !!info->loaded == !missing );
@@ -715,7 +767,38 @@ probe_host_rom_init( int argc, char **argv )
       assert( [[worker settingsSnapshot][@"rom480"] isEqual:override] );
       assert( fuse_host_copy_memory( 0x3fff, 1, &byte ) == FUSE_HOST_OPERATION_OK && byte == original );
       assert( requests == 1 && !memory_custom_rom() );
+      NSString *path = [NSFileManager.defaultManager.currentDirectoryPath
+                         stringByAppendingPathComponent:@"mémoire.bin"];
+      NSData *input = [NSData dataWithBytes:"AB" length:2];
+      assert( [input writeToFile:path atomically:YES] );
+      assert( [worker transferBinary:path start:0xfffe length:2 load:YES] );
+      assert( ![worker transferBinary:path start:0xfffd length:3 load:YES] );
+      assert( ![worker transferBinary:path start:0xffff length:2 load:NO] );
+      assert( ![worker transferBinary:path start:0 length:0 load:YES] );
+      assert( [worker transferBinary:path start:0xffff length:1 load:NO] );
+      assert( [[NSData dataWithContentsOfFile:path] isEqual:[NSData dataWithBytes:"B" length:1]] );
+      assert( fuse_host_add_custom_pok_trainer( 8, 0xffff, 256 ) == FUSE_HOST_OPERATION_OK );
+      NSArray *rows = [worker trainerSnapshot];
+      assert( rows.count == 1 && [rows[0][@"asksValue"] boolValue] );
+      uint64_t generation = [rows[0][@"generation"] unsignedLongLongValue];
+      assert( ![worker setTrainer:0 generation:generation enabled:YES value:256] );
+      assert( [worker setTrainer:0 generation:generation enabled:YES value:255] );
+      assert( ![rows[0][@"active"] boolValue] && [[worker trainerSnapshot][0][@"active"] boolValue] );
+      assert( fuse_host_copy_memory( 0xffff, 1, &byte ) == FUSE_HOST_OPERATION_OK && byte == 255 );
+      assert( [worker setTrainer:0 generation:generation enabled:NO value:-1] );
+      assert( fuse_host_copy_memory( 0xffff, 1, &byte ) == FUSE_HOST_OPERATION_OK && byte == 'B' );
+      NSDictionary *baseline = [worker pokeFinder:PokeFinderOpen value:0];
+      assert( [baseline[@"count"] integerValue] > 20 && ![baseline[@"locations"] count] );
+      assert( [worker pokeFinder:PokeFinderExact value:1] );
+      assert( [[worker pokeFinder:PokeFinderExact value:2][@"count"] isEqual:@0] );
       assert( fuse_host_reset( FUSE_HOST_RESET_HARD ) == FUSE_HOST_OPERATION_OK );
+      assert( ![worker setTrainer:0 generation:generation enabled:YES value:1] );
+      assert( [rows[0][@"trainer"] length] );
+      /* A stale command cannot apply to the replacement RAM. Only reopening
+         starts a fresh search, even if the old search had zero matches. */
+      assert( ![worker pokeFinder:PokeFinderIncremented value:0] );
+      assert( ![worker watchPokeBank:2 offset:0x1000] );
+      assert( [[worker pokeFinder:PokeFinderOpen value:0] isEqual:baseline] );
       assert( requests == 2 && acquired == 2 && released == 2 && memory_custom_rom() );
       assert( fuse_host_copy_memory( 0x3fff, 1, &byte ) == FUSE_HOST_OPERATION_OK && byte == (original ^ 1) );
       reply = [worker submitSettings:@{ @"rom480": @"" }];
@@ -724,6 +807,7 @@ probe_host_rom_init( int argc, char **argv )
       assert( requests == 3 && released == 3 && !memory_custom_rom() );
       assert( fuse_host_copy_memory( 0x3fff, 1, &byte ) == FUSE_HOST_OPERATION_OK && byte == original );
       [worker unpause];
+      assert( ![worker trainerSnapshot] && ![worker transferBinary:path start:0 length:1 load:NO] );
     }
     settings_free( &restored );
     if( fixture ) {

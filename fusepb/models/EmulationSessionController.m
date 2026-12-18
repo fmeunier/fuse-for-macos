@@ -277,6 +277,46 @@ overlay_item_state( ui_statusbar_state state )
   if( !stop_requested ) [proxy_emulator unpause];
 }
 
+-(NSDictionary *) pokeFinder:(PokeFinderCommand)command value:(NSInteger)value
+{
+  return [self isStopping] ? nil : [proxy_emulator pokeFinder:command value:value];
+}
+
+-(BOOL) watchPokeBank:(NSInteger)bank offset:(NSInteger)offset
+{
+  return ![self isStopping] && [proxy_emulator watchPokeBank:bank offset:offset];
+}
+
+-(BOOL) transferBinary:(NSString *)path start:(NSUInteger)start length:(NSUInteger)length load:(BOOL)load
+{
+  return ![self isStopping] && [proxy_emulator transferBinary:path start:start length:length load:load];
+}
+
+-(NSArray *) trainerSnapshot
+{
+  return [self isStopping] ? nil : [proxy_emulator trainerSnapshot];
+}
+
+-(BOOL) setTrainer:(NSUInteger)index generation:(uint64_t)generation enabled:(BOOL)enabled value:(int)value
+{
+  return ![self isStopping] && [proxy_emulator setTrainer:index generation:generation enabled:enabled value:value];
+}
+
+-(NSData *) mappedMemorySnapshot
+{
+  return [self isStopping] ? nil : [proxy_emulator mappedMemorySnapshot];
+}
+
+-(NSDictionary *) diskSnapshot:(int)slot
+{
+  return [self isStopping] ? nil : [proxy_emulator diskSnapshot:slot];
+}
+
+-(NSDictionary *) machineSnapshot
+{
+  return [self isStopping] ? nil : [proxy_emulator machineSnapshot];
+}
+
 -(NSDictionary *) settingsSnapshot
 {
   return stop_requested ? nil : [proxy_emulator settingsSnapshot];
@@ -439,9 +479,14 @@ overlay_item_state( ui_statusbar_state state )
 {
   return [proxy_emulator tapeClose];
 }
--(int) diskWrite:(int)drive saveAs:(bool)saveas
+-(bycopy NSString *) chooseDiskPath:(bycopy NSString *)title types:(bycopy NSArray *)types
 {
-  return [[FuseController singleton] diskWrite:drive saveAs:saveas];
+  return [[FuseController singleton] chooseMediaSavePath:title types:types];
+}
+
+-(void) diskSaved:(bycopy NSString *)path
+{
+  [[FuseController singleton] addRecentSnapshotWithString:path];
 }
 -(int) rzxStartPlayback:(const char *)filename
 {

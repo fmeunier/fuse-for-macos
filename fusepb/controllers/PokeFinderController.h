@@ -25,5 +25,4 @@
 #import <AppKit/AppKit.h>
 
 @interface PokeFinderController : NSWindowController <NSWindowDelegate>
-- (void)update_pokefinder;
 @end

@@ -31,8 +31,6 @@ PREFIX = r'''
 #include <string.h>
 #include "fuse.h"
 #include "fuse-engine.h"
-#include "machine.h"
-#include "periph.h"
 #include "settings.h"
 #include "peripherals/disk/fdd.h"
 #include "ui/uimedia.h"
@@ -40,8 +38,6 @@ PREFIX = r'''
 #include <assert.h>
 
 settings_info settings_current;
-static fuse_machine_info machine;
-fuse_machine_info *machine_current = &machine;
 int fuse_emulation_paused;
 static fdd_t floppy;
 static disk_drive_info_t drive;
@@ -54,8 +50,6 @@ int fuse_emulation_pause(void) { fuse_emulation_paused++; return 0; }
 int fuse_emulation_unpause(void) {
   assert(fuse_emulation_paused > 0); fuse_emulation_paused--; return 0;
 }
-int periph_is_active(periph_type type) { return 0; }
-static int is_beta_active(void) { return 0; }
 int auto_load_is_enabled(void) { return 0; }
 void fuse_engine_retire_decision(fuse_decision_owner owner) { }
 void ui_media_drive_update_menus(const disk_drive_info_t *d, unsigned flags) { }
@@ -85,37 +79,22 @@ int utils_file_read(utils_file *file) {
 static ui_media_drive_info_t *cocoaui_find_disk_drive(int which) {
   return which == 0 ? &drive : NULL;
 }
-static char *cocoaui_savepanel_get_filename(NSString *title, NSArray *types) {
-  assert(fuse_emulation_paused > 0);
-  assert([types isEqualToArray:@[@"dsk"]]);
-  chooser_calls++;
-  return chosen_path ? strdup(chosen_path) : NULL;
-}
-
-@interface EmulationSessionController : NSObject
-+ (instancetype)instance;
-- (void)pause;
-- (void)unpause;
-@end
-@implementation EmulationSessionController
-+ (instancetype)instance {
-  static id instance;
-  if(!instance) instance = [self new];
-  return instance;
-}
-- (void)pause { fuse_emulation_pause(); }
-- (void)unpause { fuse_emulation_unpause(); }
-@end
-
 @interface DiskSaveController : NSObject {
 @public
   NSMutableArray *recents;
 }
 - (int)diskWrite:(int)which saveAs:(bool)saveas;
-- (void)addRecentSnapshotWithString:(NSString *)filename;
 @end
 @implementation DiskSaveController
-- (void)addRecentSnapshotWithString:(NSString *)filename {
+#define proxy_session self
+- (NSString *)chooseDiskPath:(NSString *)title types:(NSArray *)types {
+  assert([title isEqualToString:@"Write +3 Drive A As"]);
+  assert(fuse_emulation_paused > 0);
+  assert([types isEqualToArray:@[@"dsk"]]);
+  chooser_calls++;
+  return chosen_path ? @(chosen_path) : nil;
+}
+- (void)diskSaved:(NSString *)filename {
   assert(filename); [recents addObject:filename];
 }
 '''
@@ -159,7 +138,6 @@ static void check_empty(void) {
 int main(void) {
   @autoreleasepool {
     assert(libspectrum_init() == LIBSPECTRUM_ERROR_NONE);
-    machine.capabilities = LIBSPECTRUM_MACHINE_CAPABILITY_PLUS3_DISK;
     drive.name = "+3 Drive A";
     drive.controller_index = FUSE_DISK_CONTROLLER_PLUS3;
     drive.drive_index = 0; drive.fdd = &floppy;
@@ -260,7 +238,7 @@ def write_fixture(path):
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--controller", type=pathlib.Path,
-                      default=ROOT / "fusepb/controllers/FuseController.m")
+                      default=ROOT / "fusepb/models/Emulator.m")
   args = parser.parse_args()
   deps = ROOT / "fusepb/build/Fuse.build/DerivedSources/deps"
   spectrum = deps / "libspectrum-prefix"
@@ -273,7 +251,10 @@ def main():
     directory = pathlib.Path(directory)
     write_fixture(directory / "fixture.dsk")
     harness = directory / "disk-save.m"
-    harness.write_text(PREFIX + method(args.controller.read_text()) + SUFFIX)
+    questions = (ROOT / 'fusepb/models/HostStartupQuestions.h').read_text()
+    start = questions.index('static inline NSArray *\ncocoa_disk_save_types')
+    types = questions[start:questions.index('\n}', start) + 2]
+    harness.write_text(PREFIX + types + '\n' + method(args.controller.read_text()) + SUFFIX)
     binary = directory / "disk-save"
     subprocess.run([
       "xcrun", "clang", "-g", "-O1", "-flto", "-fsanitize=address",

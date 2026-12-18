@@ -11,6 +11,9 @@
 
 #import "DisplayPresenting.h"
 #import "LoggingCommand.h"
+#import "PokeFinderCommand.h"
+
+void cocoa_invalidate_disk_menus( void );
 
 #include <libspectrum.h>
 
@@ -73,6 +76,18 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
                           top:(unsigned short)top;
 -(void) pause;
 -(void) unpause;
+/* Poke Finder searches physical RAM across panel presentations. */
+-(NSDictionary *) pokeFinder:(PokeFinderCommand)command value:(NSInteger)value;
+-(BOOL) watchPokeBank:(NSInteger)bank offset:(NSInteger)offset;
+
+/* The mapped address space requires a caller-held pause. Neither observation
+   returns pointers into the engine or authorizes a subsequent command. */
+-(NSData *) mappedMemorySnapshot;
+-(BOOL) transferBinary:(NSString *)path start:(NSUInteger)start length:(NSUInteger)length load:(BOOL)load;
+-(NSArray *) trainerSnapshot;
+-(BOOL) setTrainer:(NSUInteger)index generation:(uint64_t)generation enabled:(BOOL)enabled value:(int)value;
+-(NSDictionary *) machineSnapshot;
+-(NSDictionary *) diskSnapshot:(int)slot;
 -(NSDictionary *) settingsSnapshot;
 -(NSDictionary *) submitSettings:(NSDictionary *)edits;
 -(NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve;
@@ -116,7 +131,8 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) multifaceRedButton;
 
 -(int) tapeClose;
--(int) diskWrite:(int)drive saveAs:(bool)saveas;
+-(bycopy NSString *) chooseDiskPath:(bycopy NSString *)title types:(bycopy NSArray *)types;
+-(void) diskSaved:(bycopy NSString *)path;
 -(int) rzxStartPlayback:(const char *)filename;
 -(int) rzxStartRecording:(const char *)filename embedSnapshot:(int)flag;
 -(int) rzxContinueRecording:(const char *)filename;

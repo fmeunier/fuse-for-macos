@@ -22,6 +22,7 @@
 */
 
 #include <config.h>
+#include <stdatomic.h>
 
 #import "EmulationSessionController.h"
 #import "Emulator.h"
@@ -36,6 +37,7 @@
 #include "fuse.h"
 #include "fuse-host.h"
 #include "fuse-host-input.h"
+#include "fuse-host-memory.h"
 #include "main.h"
 #include "CoreCommands.h"
 #include "if1.h"
@@ -250,6 +252,48 @@ discard_settings_question( void )
          !workerDebugger.stopped && sound_enabled;
 }
 
+/* Menu callbacks can arrive inside a core operation. Coalesce them until
+   the worker is back at its outer run loop, including while paused. */
+static atomic_bool diskMenusDirty = true;
+
+void
+cocoa_invalidate_disk_menus( void )
+{
+  atomic_store( &diskMenusDirty, true );
+}
+
+-(bycopy NSDictionary *) diskSnapshot:(int)slot
+{
+  if( slot < 0 || slot > 1 || fuse_exiting || machineFailure || decisionPending ||
+      pendingSettings.candidate || !machine_current ) return nil;
+
+  /* Match the first available controller used by the native disk commands. */
+  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( slot );
+  if( !drive ) return @{};
+  fuse_disk_drive_info *info = NULL;
+  if( fuse_host_copy_disk_drive_info( drive->controller_index, slot, &info ) !=
+      FUSE_HOST_OPERATION_OK ) return nil;
+  NSDictionary *snapshot = @{ @"controller": @(info->controller), @"name": @(info->name),
+    @"enabled": @(info->available && info->enabled), @"loaded": @(info->loaded),
+    @"flipped": @(info->flipped), @"protected": @(info->write_protected) };
+  fuse_disk_drive_info_free( info );
+  return snapshot;
+}
+
+-(void) publishDiskMenusIfNeeded
+{
+  if( !atomic_exchange( &diskMenusDirty, false ) ) return;
+  NSDictionary *a = [self diskSnapshot:0], *b = [self diskSnapshot:1];
+  if( !a || !b ) {
+    cocoa_invalidate_disk_menus();
+    return;
+  }
+  NSArray *drives = @[ a, b ];
+  dispatch_async( dispatch_get_main_queue(), ^{
+    [[FuseController singleton] updateDiskMenus:drives];
+  });
+}
+
 -(void) serviceWorkerTurn
 {
   /* Audio admission paces completed frames. A rejected turn or deferred
@@ -381,6 +425,7 @@ discard_settings_question( void )
   time = CFAbsoluteTimeGetCurrent();
   while( !fuse_exiting ) {
     @autoreleasepool {
+      [self publishDiskMenusIfNeeded];
       [self serviceWorkerTurn];
       if( hostDiagnostics.count )
         cocoa_deliver_host_diagnostics( hostDiagnostics, receiveDiagnostics );
@@ -725,6 +770,145 @@ cocoa_capture_machine_error( const char *message )
   NSString *text = [NSString stringWithUTF8String:message];
   if( text.length ) [selectionErrors addObject:text];
   return YES;
+}
+
+/* The panel lists individual physical locations only for small searches. */
+static const size_t pokeLocationLimit = 20;
+
+-(BOOL) canAccessPausedMemory
+{
+  return isPaused && !fuse_exiting && !machineFailure && !decisionPending && !pendingSettings.candidate;
+}
+
+-(bycopy NSDictionary *) pokeFinder:(PokeFinderCommand)command value:(NSInteger)value
+{
+  fuse_host_operation_result result;
+  fuse_poke_match *matches = NULL;
+  size_t count = 0;
+  if( ![self canAccessPausedMemory] ) return nil;
+
+  switch( command ) {
+  case PokeFinderOpen:
+    result = FUSE_HOST_OPERATION_OK;
+    break;
+  case PokeFinderReset:
+    result = fuse_host_reset_poke_finder();
+    break;
+  case PokeFinderExact:
+    if( value < 0 || value > 255 ) return nil;
+    result = fuse_host_filter_poke_finder( FUSE_POKE_EXACT, (libspectrum_byte)value );
+    break;
+  case PokeFinderIncremented:
+    result = fuse_host_filter_poke_finder( FUSE_POKE_INCREMENTED, 0 );
+    break;
+  case PokeFinderDecremented:
+    result = fuse_host_filter_poke_finder( FUSE_POKE_DECREMENTED, 0 );
+    break;
+  default:
+    return nil;
+  }
+  if( result != FUSE_HOST_OPERATION_OK ) return nil;
+  result = fuse_host_copy_poke_matches( &matches, &count );
+  /* Preserve searches across presentations. Only a first open or a reset
+     invalidating the previous search needs a new physical RAM baseline. */
+  if( command == PokeFinderOpen && result == FUSE_HOST_OPERATION_STALE ) {
+    if( fuse_host_reset_poke_finder() != FUSE_HOST_OPERATION_OK ) return nil;
+    result = fuse_host_copy_poke_matches( &matches, &count );
+  }
+  if( result != FUSE_HOST_OPERATION_OK ) return nil;
+
+  NSMutableArray *locations = [NSMutableArray array];
+  if( count <= pokeLocationLimit ) {
+    for( size_t i = 0; i < count; i++ )
+      [locations addObject:@{ @"bank": @(matches[i].bank), @"offset": @(matches[i].offset) }];
+  }
+  if( matches ) libspectrum_free( matches );
+  return @{ @"count": @(count), @"locations": [NSArray arrayWithArray:locations] };
+}
+
+-(BOOL) watchPokeBank:(NSInteger)bank offset:(NSInteger)offset
+{
+  fuse_poke_match *matches = NULL;
+  size_t count = 0;
+  BOOL found = NO;
+  if( ![self canAccessPausedMemory] || bank < 0 || offset < 0 || offset >= 0x4000 ) return NO;
+  if( fuse_host_copy_poke_matches( &matches, &count ) != FUSE_HOST_OPERATION_OK ) return NO;
+  if( count <= pokeLocationLimit ) {
+    for( size_t i = 0; i < count; i++ ) {
+      if( matches[i].bank == (size_t)bank && matches[i].offset == (size_t)offset ) found = YES;
+    }
+  }
+  if( matches ) libspectrum_free( matches );
+  if( !found ) return NO;
+
+  /* 1.10.2 has no typed host operation for a physical RAM watchpoint.
+     Suppress the synchronous UI callback while AppKit awaits this reply. */
+  int previous = debugger_host_context();
+  debugger_host_set_context( 1 );
+  int error = debugger_breakpoint_add_address( DEBUGGER_BREAKPOINT_TYPE_WRITE,
+    memory_source_ram, (int)bank, (libspectrum_word)offset, 0,
+    DEBUGGER_BREAKPOINT_LIFE_PERMANENT, NULL );
+  debugger_host_set_context( previous );
+  if( !error && workerDebugger.stopped ) [self cocoaBreak];
+  return !error;
+}
+
+-(BOOL) transferBinary:(bycopy NSString *)path start:(NSUInteger)start length:(NSUInteger)length load:(BOOL)load
+{
+  if( ![self canAccessPausedMemory] || !path.length ) return NO;
+  const char *filename = path.fileSystemRepresentation;
+  fuse_host_operation_result result = load ? fuse_host_load_binary( filename, start, length ) :
+                                             fuse_host_save_binary( filename, start, length );
+  return result == FUSE_HOST_OPERATION_OK;
+}
+
+-(bycopy NSArray *) trainerSnapshot
+{
+  fuse_pok_trainers *info = NULL;
+  if( ![self canAccessPausedMemory] ||
+      fuse_host_copy_pok_trainers( &info ) != FUSE_HOST_OPERATION_OK ) return nil;
+  NSMutableArray *rows = [NSMutableArray arrayWithCapacity:info->count];
+  for( size_t i = 0; i < info->count; i++ ) {
+    const fuse_pok_trainer *entry = &info->trainers[i];
+    const char *name = entry->name ?: "";
+    NSString *title = [NSString stringWithUTF8String:name];
+    if( !title ) title = [NSString stringWithCString:name encoding:NSISOLatin1StringEncoding];
+    [rows addObject:@{ @"trainer": title, @"active": @(entry->active),
+                       @"disabled": @(entry->disabled), @"asksValue": @(entry->asks_value),
+                       @"index": @(i), @"generation": @(info->generation) }];
+  }
+  fuse_pok_trainers_free( info );
+  return [NSArray arrayWithArray:rows];
+}
+
+-(BOOL) setTrainer:(NSUInteger)index generation:(uint64_t)generation enabled:(BOOL)enabled value:(int)value
+{
+  return [self canAccessPausedMemory] &&
+         fuse_host_set_pok_trainer( generation, index, enabled, value ) == FUSE_HOST_OPERATION_OK;
+}
+
+-(bycopy NSData *) mappedMemorySnapshot
+{
+  const size_t length = 0x10000;
+  if( ![self canAccessPausedMemory] ) return nil;
+
+  libspectrum_byte *bytes = malloc( length );
+  if( !bytes ) return nil;
+  if( fuse_host_copy_memory( 0, length, bytes ) != FUSE_HOST_OPERATION_OK ) {
+    free( bytes );
+    return nil;
+  }
+  return [NSData dataWithBytesNoCopy:bytes length:length freeWhenDone:YES];
+}
+
+-(bycopy NSDictionary *) machineSnapshot
+{
+  /* 1.10.2 has no host query for the active model. Keep this read on the
+     owner; a saved preference need not be the machine currently running. */
+  if( fuse_exiting || machineFailure || decisionPending || pendingSettings.candidate || !machine_current )
+    return nil;
+  return @{ @"id": @(machine_current->id), @"type": @(machine_current->machine),
+            @"capabilities": @(machine_current->capabilities) };
 }
 
 -(bycopy NSDictionary *) settingsSnapshot
@@ -1452,7 +1636,22 @@ apply_adapter_edits( NSDictionary *edits )
 
 -(int) diskWrite:(int)which saveAs:(bool)saveas
 {
-  return [proxy_session diskWrite:which saveAs:saveas];
+  /* Legacy save-on-eject may already be inside a core operation. Keep the
+     drive and the write on this stack; only the chooser runs on AppKit. */
+  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
+  if( !drive || !drive->fdd || !drive->fdd->loaded ) return 1;
+  NSString *path = nil;
+  if( saveas || !drive->fdd->disk.filename ) {
+    NSString *title = [NSString stringWithFormat:@"Write %s As", drive->name];
+    fuse_emulation_pause();
+    path = [proxy_session chooseDiskPath:title types:cocoa_disk_save_types( drive->controller_index )];
+    fuse_emulation_unpause();
+    if( !path ) return 1;
+  }
+  int error = ui_media_drive_save_with_filename( drive, path.fileSystemRepresentation );
+  if( !error && drive->fdd->disk.filename )
+    [proxy_session diskSaved:@(drive->fdd->disk.filename)];
+  return error;
 }
 
 -(int) if1MdrWrite:(int)which saveAs:(bool)saveas

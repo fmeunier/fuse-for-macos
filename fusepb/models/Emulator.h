@@ -23,6 +23,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import "LoggingCommand.h"
+#import "PokeFinderCommand.h"
 
 #include <libspectrum.h>
 
@@ -98,6 +99,13 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) pause;
 -(void) unpause;
 /* NO means the engine can only shut down. */
+-(bycopy NSDictionary *) pokeFinder:(PokeFinderCommand)command value:(NSInteger)value;
+-(BOOL) watchPokeBank:(NSInteger)bank offset:(NSInteger)offset;
+-(bycopy NSData *) mappedMemorySnapshot;
+-(BOOL) transferBinary:(bycopy NSString *)path start:(NSUInteger)start length:(NSUInteger)length load:(BOOL)load;
+-(bycopy NSArray *) trainerSnapshot;
+-(BOOL) setTrainer:(NSUInteger)index generation:(uint64_t)generation enabled:(BOOL)enabled value:(int)value;
+-(bycopy NSDictionary *) machineSnapshot;
 -(bycopy NSDictionary *) settingsSnapshot;
 -(bycopy NSDictionary *) submitSettings:(bycopy NSDictionary *)edits;
 -(bycopy NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve;
@@ -111,7 +119,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) diskInsert:(const char *)filename inDrive:(int)which;
 -(void) diskEject:(int)drive;
 -(void) diskSave:(int)drive saveAs:(bool)saveas;
--(int) diskWrite:(int)drive saveAs:(bool)saveas;
+-(bycopy NSDictionary *) diskSnapshot:(int)slot;
 -(void) diskFlip:(int)drive side:(int)flip;
 -(void) diskWriteProtect:(int)which protect:(int)write;
 

@@ -25,13 +25,10 @@
 #import <AppKit/AppKit.h>
 
 
-@interface MemoryBrowserController : NSWindowController
+@interface MemoryBrowserController : NSWindowController <NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate>
 {
   IBOutlet NSTableView *memoryBrowser;
-  NSMutableArray *tableContents;
+  NSData *snapshot;
 }
 - (void)showWindow:(id)sender;
-- (int)numberOfRowsInTableView:(NSTableView *)table;
-- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)col row:(int)row;
-- (BOOL)tableView:(NSTableView *)aTableView shouldSelectRow:(int)rowIndex;
 @end

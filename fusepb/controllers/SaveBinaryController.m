@@ -29,10 +29,6 @@
 #import "BinaryDataContainerView.h"
 #import "EmulationSessionController.h"
 
-#include "spectrum.h"
-#include <libspectrum.h>
-#include "utils.h"
-
 @implementation SaveBinaryController
 
 - (id)init
@@ -63,9 +59,11 @@
   BinaryDataContainerView *view = (id)[[self window] contentView];
 
   if( ![view canApply] ) return;
-  if( utils_save_binary( (libspectrum_word)[view startValue],
-                        (size_t)[view lengthValue],
-                        [[view filename] fileSystemRepresentation] ) ) return;
+  if( ![[EmulationSessionController instance] transferBinary:view.filename start:view.startValue
+                                                    length:view.lengthValue load:NO] ) {
+    NSBeep();
+    return;
+  }
   [self cancel:self];
 }
 

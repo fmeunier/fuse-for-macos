@@ -1,12 +1,14 @@
 /* Linked only into the isolated test app by test_worker_execution.py. */
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
+#import "../models/PokeFinderCommand.h"
 
 #include <assert.h>
 #include <math.h>
 
 extern unsigned int spectrum_get_frame_count( void );
 extern int tape_present( void );
+extern int fuse_host_add_custom_pok_trainer( size_t bank, size_t address, int value );
 
 @interface PreferencesController : NSWindowController
 - (void)selectPrefPanel:(NSToolbarItem *)item;
@@ -21,12 +23,26 @@ extern int tape_present( void );
 - (void)apply:(id)sender;
 - (void)cancel:(id)sender;
 @end
+@interface PokeFinderContainerView : NSView
+@property(copy) void (^searchHandler)(NSInteger);
+@property(copy) void (^resetHandler)(void);
+@property(copy) void (^incrementHandler)(void);
+@property(copy) void (^decrementHandler)(void);
+@property(copy) void (^breakpointHandler)(NSInteger, NSInteger);
+@property(copy) void (^closeHandler)(void);
+@end
 @interface EmulationSessionController : NSObject
 + (instancetype)instance;
 - (void)cocoaBreak;
 - (void)pause;
 - (void)unpause;
 - (NSDictionary *)settingsSnapshot;
+- (NSData *)mappedMemorySnapshot;
+- (BOOL)transferBinary:(NSString *)path start:(NSUInteger)start length:(NSUInteger)length load:(BOOL)load;
+- (NSArray *)trainerSnapshot;
+- (NSDictionary *)pokeFinder:(PokeFinderCommand)command value:(NSInteger)value;
+- (BOOL)watchPokeBank:(NSInteger)bank offset:(NSInteger)offset;
+- (NSDictionary *)machineSnapshot;
 @end
 @interface DebuggerController : NSWindowController
 + (instancetype)singleton;
@@ -271,6 +287,8 @@ select_machine( NSString *name )
   assert( [[[NSUserDefaults standardUserDefaults] stringForKey:@"machine"] isEqual:name] );
 }
 
+static NSDictionary *heldMachine;
+
 /* Exercise the actual menu targets and distributed-object bridge. Only the
    save panel's result is substituted, including Cancel and a missing parent. */
 static NSMenuItem *
@@ -383,7 +401,15 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
       return;
     }
     phase++;
+    NSDictionary *model = [[EmulationSessionController instance] machineSnapshot];
+    assert( [model[@"id"] isEqual:( phase == 2 ? @"48_ntsc" : @"48" )] );
     if( phase == 1 ) {
+      heldMachine = model;
+      NSWindowController *keys = [[NSClassFromString( @"KeyboardController" ) alloc] init];
+      [keys showWindow:nil];
+      NSImageView *image = [keys valueForKey:@"keyboardView"];
+      assert( image.image && image.image == [NSImage imageNamed:@"48k"] );
+      [keys close];
       install_logging_panel();
       logging_action( @"psg_start", nil, NO );
       logging_action( @"psg_start", @"AY é.psg", YES );
@@ -429,6 +455,133 @@ quit_from_debugger( NSWindow *debugger )
     [timer invalidate];
     dispatch_quit_menu( debugger );
   }];
+}
+
+static NSData *heldMemory;
+
+static void
+check_memory_browser( void )
+{
+  EmulationSessionController *session = [EmulationSessionController instance];
+  assert( ![session mappedMemorySnapshot] );
+  [session pause];
+  heldMemory = [session mappedMemorySnapshot];
+  assert( heldMemory.length == 65536 );
+  const unsigned char *bytes = heldMemory.bytes;
+  assert( bytes[0x8000] == 0xf3 && bytes[0xffff] == 'Z' );
+
+  NSString *path = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"export.bin"];
+  assert( [session transferBinary:path start:0xffff length:1 load:NO] );
+  assert( [session transferBinary:path start:0xffff length:1 load:YES] );
+
+  /* Seed one trainer on the owner, then use the real modal and session bridge. */
+  Method method = class_getInstanceMethod( NSClassFromString( @"Emulator" ), @selector(trainerSnapshot) );
+  NSArray *(*original)(id, SEL) = (void *)method_getImplementation( method );
+  IMP seed = imp_implementationWithBlock( ^NSArray *(id worker) {
+    assert( !NSThread.isMainThread && !fuse_host_add_custom_pok_trainer( 8, 0xffff, 'Y' ) );
+    return original( worker, @selector(trainerSnapshot) );
+  } );
+  method_setImplementation( method, seed );
+  assert( [session trainerSnapshot].count == 1 );
+  method_setImplementation( method, (IMP)original );
+  imp_removeBlock( seed );
+  NSWindowController *panel = [[NSClassFromString( @"PokeMemoryController" ) alloc] init];
+  for( int pass = 0; pass < 2; pass++ ) {
+    NSTimer *close = [NSTimer timerWithTimeInterval:0.05 repeats:NO block:^(NSTimer *timer) {
+      assert( NSApp.modalWindow == panel.window );
+      NSArrayController *list = [panel valueForKey:@"trainersController"];
+      NSMutableDictionary *row = [list.content firstObject];
+      assert( row && [row[@"active"] boolValue] == pass );
+      row[@"active"] = @(!pass);
+      [panel.window performClose:nil];
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:close forMode:NSModalPanelRunLoopMode];
+    [panel showWindow:nil];
+    NSData *memory = [session mappedMemorySnapshot];
+    assert( [[session trainerSnapshot][0][@"active"] boolValue] == !pass );
+    assert( ((const unsigned char *)memory.bytes)[0xffff] == ( pass ? 'Z' : 'Y' ) );
+  }
+  fprintf( stderr, "execution: binary transfer and trainer modal restore passed\n" );
+
+  NSWindowController *browser = [[NSClassFromString( @"MemoryBrowserController" ) alloc] init];
+  for( int pass = 0; pass < 2; pass++ ) {
+    __block BOOL checked = NO;
+    NSTimer *close = [NSTimer timerWithTimeInterval:0.05 repeats:NO block:^(NSTimer *timer) {
+      assert( NSApp.modalWindow == browser.window );
+      NSTableView *table = [browser valueForKey:@"memoryBrowser"];
+      assert( table.numberOfRows == 4096 );
+      id<NSTableViewDataSource> source = table.dataSource;
+      NSTableColumn *address = [table tableColumnWithIdentifier:@"address"];
+      NSTableColumn *hex = [table tableColumnWithIdentifier:@"hex"];
+      NSTableColumn *data = [table tableColumnWithIdentifier:@"data"];
+      assert( [[source tableView:table objectValueForTableColumn:address row:0] isEqual:@"0000"] );
+      assert( [[source tableView:table objectValueForTableColumn:address row:4095] isEqual:@"FFF0"] );
+      assert( [[source tableView:table objectValueForTableColumn:hex row:2048] hasPrefix:@"F3 32 00 90 "] );
+      assert( [[source tableView:table objectValueForTableColumn:data row:2048] hasPrefix:@".2.."] );
+      assert( [[source tableView:table objectValueForTableColumn:hex row:4095] hasSuffix:@"5A "] );
+      assert( [[source tableView:table objectValueForTableColumn:data row:4095] hasSuffix:@"Z"] );
+      checked = YES;
+      [browser.window performClose:nil];
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:close forMode:NSModalPanelRunLoopMode];
+    [browser showWindow:nil];
+    assert( checked && ![browser valueForKey:@"snapshot"] );
+    assert( [[session mappedMemorySnapshot] isEqual:heldMemory] );
+  }
+  [session unpause];
+  assert( ![session mappedMemorySnapshot] );
+  fprintf( stderr, "execution: mapped memory, modal reopen and nested pause passed\n" );
+}
+
+static NSDictionary *heldMatch;
+
+static void
+check_poke_finder( NSUInteger pass )
+{
+  static NSWindowController *finder;
+  if( !finder ) finder = [[NSClassFromString( @"PokeFinderController" ) alloc] init];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  assert( ![session pokeFinder:PokeFinderOpen value:0] );
+  __block BOOL checked = NO;
+  NSTimer *interact = [NSTimer timerWithTimeInterval:0.05 repeats:NO block:^(NSTimer *timer) {
+    assert( NSApp.modalWindow == finder.window );
+    PokeFinderContainerView *view = (id)finder.window.contentView;
+    NSDictionary *before = [session pokeFinder:PokeFinderOpen value:0];
+    assert( before && ![session pokeFinder:PokeFinderExact value:256] );
+    if( pass == 0 ) {
+      assert( [before[@"count"] integerValue] > 20 && ![before[@"locations"] count] );
+      assert( ![session watchPokeBank:2 offset:0x1000] );
+      view.searchHandler( 0x41 );
+      view.searchHandler( 0x42 );
+      assert( [[session pokeFinder:PokeFinderOpen value:0][@"count"] isEqual:@0] );
+      view.resetHandler();
+      assert( [[session pokeFinder:PokeFinderOpen value:0] isEqual:before] );
+      view.searchHandler( 0x41 );
+    } else {
+      if( pass == 1 ) view.incrementHandler();
+      else {
+        assert( [before isEqual:heldMatch] );
+        view.decrementHandler();
+      }
+      NSDictionary *result = [session pokeFinder:PokeFinderOpen value:0];
+      assert( [result[@"count"] isEqual:@1] && [result[@"locations"] count] == 1 );
+      NSDictionary *row = result[@"locations"][0];
+      assert( [row[@"offset"] isEqual:@0x1000] );
+      if( pass == 1 ) heldMatch = result;
+      else {
+        assert( [result isEqual:heldMatch] );
+        NSInteger bank = [row[@"bank"] integerValue];
+        assert( ![session watchPokeBank:bank offset:0x1001] );
+        view.breakpointHandler( bank, 0x1000 );
+        fprintf( stderr, "execution: Poke Finder matched bank %ld offset 0x1000\n", (long)bank );
+      }
+    }
+    checked = YES;
+    view.closeHandler();
+  }];
+  [[NSRunLoop currentRunLoop] addTimer:interact forMode:NSModalPanelRunLoopMode];
+  [finder showWindow:nil];
+  assert( checked && ![session pokeFinder:PokeFinderOpen value:0] );
 }
 
 static void
@@ -481,24 +634,31 @@ check_panel( NSTimer *timer )
 
   /* DI; LD (0x9000),A; NOP; LD A,(0x9000); JR -2. Only the two memory
      operations touch the watched location. */
-  NSArray *setup = @[@"set 0x8000 0xf3", @"set 0x8001 0x32", @"set 0x8002 0",
+  NSArray *setup = @[@"set 0xffff 0x5a", @"set 0x8000 0xf3", @"set 0x8001 0x32", @"set 0x8002 0",
     @"set 0x8003 0x90", @"set 0x8004 0", @"set 0x8005 0x3a", @"set 0x8006 0",
     @"set 0x8007 0x90", @"set 0x8008 0x18", @"set 0x8009 0xfe", @"set z80:pc 0x8000",
-    @"tbreak write 0x9000", @"tbreak read 0x9000"];
+    @"tbreak read 0x9000", @"set 0x9000 0x41", @"set 0x9000 0x42", @"set 0x9000 0x41"];
+  /* Reopen between changes. The final pass adds a permanent physical
+     write breakpoint and publishes a fresh debugger generation. */
+  if( index >= setup.count - 2 && index <= setup.count ) {
+    check_poke_finder( index - ( setup.count - 2 ) );
+    if( index == setup.count ) { index++; return; }
+  }
   if( index < setup.count ) {
     [[panel valueForKey:@"entry"] setStringValue:setup[index++]];
     [panel debugger_cmd_evaluate:nil];
     return;
   }
   NSString *pc = [[panel valueForKey:@"PCText"] stringValue];
-  NSUInteger stage = index++ - setup.count;
+  NSUInteger stage = index++ - setup.count - 1;
   NSArray *labels = @[@"setup", @"write", @"step", @"read"];
   NSArray *expected = @[@"0x8000", @"0x8004", @"0x8005", @"0x8008"];
-  NSUInteger remaining[] = { 2, 1, 1, 0 };
+  NSUInteger remaining[] = { 2, 2, 2, 1 };
   fprintf( stderr, "execution: %s PC=%s remaining=%lu\n",
            [labels[stage] UTF8String], pc.UTF8String, (unsigned long)[display[@"breakpoints"] count] );
   assert( [display[@"breakpoints"] count] == remaining[stage] );
   assert( [pc isEqual:expected[stage]] );
+  if( !stage ) check_memory_browser();
   if( stage == 1 ) {
     [panel debugger_done_step:nil];
   } else if( stage < 3 ) {
@@ -542,6 +702,12 @@ check_panel( NSTimer *timer )
           return;
         }
         assert( quitting );
+        if( !finderProbe && !failureProbe && !earlyBreak ) {
+          assert( heldMemory.length == 65536 && ((const unsigned char *)heldMemory.bytes)[0xffff] == 'Z' );
+          assert( [heldMachine[@"id"] isEqual:@"48"] );
+          assert( [heldMatch[@"locations"][0][@"offset"] isEqual:@0x1000] );
+          fprintf( stderr, "execution: memory and machine copies survived shutdown\n" );
+        }
         if( finderProbe ) {
           NSDictionary *saved = [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
           assert( finderAlerts == ( finderFallback || finderInvalid ) );

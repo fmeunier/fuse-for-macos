@@ -24,11 +24,10 @@
 */
 
 #import "KeyboardController.h"
+#import "EmulationSessionController.h"
 
 #include <config.h>
 #include <libspectrum.h>
-
-#include "machine.h"
 
 @implementation KeyboardController
 
@@ -61,9 +60,9 @@
 
 - (void)showWindow:(id)sender
 {
-  NSNotificationCenter *nc;
-
-  nc = [NSNotificationCenter defaultCenter];
+  NSDictionary *machine = [[EmulationSessionController instance] machineSnapshot];
+  if( !machine ) return;
+  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
   [nc addObserver:self
          selector:@selector(handleWillClose:)
              name:@"NSWindowWillCloseNotification"
@@ -72,8 +71,8 @@
   [super showWindow:sender];
 
   /* The TC2068 has a different keyboard layout */
-  if( machine_current->machine == LIBSPECTRUM_MACHINE_TC2068 ||
-    machine_current->machine == LIBSPECTRUM_MACHINE_TS2068 )
+  NSInteger type = [machine[@"type"] integerValue];
+  if( type == LIBSPECTRUM_MACHINE_TC2068 || type == LIBSPECTRUM_MACHINE_TS2068 )
     [keyboardView setImage:[NSImage imageNamed:@"ts2068"]];
   else
     [keyboardView setImage:[NSImage imageNamed:@"48k"]];
@@ -92,7 +91,9 @@
 
 - (void)handleWillClose:(NSNotification *)note
 {
-    window_open = 0;
+  [[NSNotificationCenter defaultCenter] removeObserver:self
+    name:NSWindowWillCloseNotification object:note.object];
+  window_open = 0;
 }
 
 @end
