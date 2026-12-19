@@ -8,6 +8,8 @@
 
 #include <assert.h>
 #include "fuse.h"
+#include "event.h"
+#include "z80/z80.h"
 #include "main.h"
 #include "fuse-filesystem.h"
 #include "fuse-host-input.h"
@@ -79,7 +81,8 @@ static NSModalResponse
 observe_terminal_alert( NSAlert *alert, SEL selector )
 {
   assert( [NSThread isMainThread] && shutdown_returned && !terminal_alerts );
-  assert( [alert.informativeText containsString:@"128-0.rom"] );
+  NSString *bank = !strcmp( getenv( "FUSE_ROM_PROBE" ), "reset-failure" ) ? @"48.rom" : @"128-0.rom";
+  assert( [alert.informativeText containsString:bank] );
   assert( [alert.informativeText containsString:@"will quit"] );
   terminal_alerts++;
   return NSAlertFirstButtonReturn;
@@ -208,7 +211,7 @@ answer_mapping( NSAlert *alert, SEL selector )
                               imp_implementationWithBlock( ^id(id receiver) { return [ReplayPanelProbe new]; } ) );
     method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ), (IMP)answer_mapping );
   }
-  if( !strcmp( mode, "runtime-failure" ) )
+  if( !strcmp( mode, "runtime-failure" ) || !strcmp( mode, "reset-failure" ) )
     method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ),
                               (IMP)observe_terminal_alert );
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -220,7 +223,7 @@ answer_mapping( NSAlert *alert, SEL selector )
                     !strcmp( mode, "optional" );
       assert( startup_errors == ( failed ? 1 : 0 ) );
       if( !strcmp( mode, "diagnostics" ) ) assert( runtime_error );
-      if( !strcmp( mode, "runtime-failure" ) ) assert( terminal_alerts == 1 );
+      if( !strcmp( mode, "runtime-failure" ) || !strcmp( mode, "reset-failure" ) ) assert( terminal_alerts == 1 );
       if( !strcmp( mode, "replay-panel-quit" ) ) {
         assert( panel_count == 1 && !mapping_count );
         fprintf( stderr, "host-rom-engine: %s passed (quit while parked)\n", mode );
@@ -633,7 +636,70 @@ check_gamepads( Emulator *worker )
 @interface Emulator (MenuProbe)
 - (void)publishDiskMenusIfNeeded;
 - (void)publishRecordingStateIfNeeded;
+- (void)publishMachineControlsIfNeeded;
 @end
+
+static void
+count_nmi( gpointer data, gpointer count )
+{
+  if( ((event_t *)data)->type == z80_nmi_event ) ++*(int *)count;
+}
+
+static void
+check_machine_buttons( Emulator *worker, BOOL didaktik, BOOL multiface )
+{
+  [worker publishMachineControlsIfNeeded];
+  dispatch_sync( dispatch_get_main_queue(), ^{
+    id<NSMenuItemValidation> controller = (id)[FuseController singleton];
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"" action:NULL keyEquivalent:@""];
+    item.tag = 174;
+    assert( [controller validateMenuItem:item] == didaktik );
+    item.tag = 175;
+    assert( [controller validateMenuItem:item] == multiface );
+  });
+  int count = 0;
+  [worker didaktik80Snap];
+  [worker multifaceRedButton];
+  if( multiface ) [worker multifaceRedButton]; /* Already latched. */
+  event_foreach( count_nmi, &count );
+  assert( count == didaktik + multiface );
+  event_remove_type( z80_nmi_event );
+  assert( [worker machineSnapshot] && !fuse_exiting );
+}
+
+static void
+check_keyboard_modes( Emulator *worker )
+{
+  assert( !settings_current.recreated_spectrum && settings_current.keyboard_arrows_shifted );
+  NSDictionary *before = [worker settingsSnapshot];
+  [worker keyChange:123 character:NSLeftArrowFunctionKey type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_5 ) && keyboard_state( KEYBOARD_Caps ) );
+  NSDictionary *reply = [worker toggleKeyboardOption:@"keyboardarrowsshifted"];
+  assert( [reply[@"values"][@"keyboardarrowsshifted"] isEqual:@NO] );
+  assert( !keyboard_state( KEYBOARD_5 ) && !keyboard_state( KEYBOARD_Caps ) );
+  [worker keyChange:123 character:0 type:INPUT_EVENT_KEYRELEASE];
+  [worker keyChange:123 character:NSLeftArrowFunctionKey type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_5 ) && !keyboard_state( KEYBOARD_Caps ) );
+  [worker toggleKeyboardOption:@"keyboardarrowsshifted"];
+  [worker toggleKeyboardOption:@"recreatedspectrum"];
+  [worker keyChange:43 character:0 type:INPUT_EVENT_KEYPRESS];
+  [worker keyChange:43 character:0 type:INPUT_EVENT_KEYRELEASE];
+  assert( keyboard_state( KEYBOARD_b ) );
+  [worker toggleKeyboardOption:@"recreatedspectrum"];
+  assert( !keyboard_state( KEYBOARD_b ) );
+  [worker keyChange:0 character:'a' type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_a ) );
+  [worker toggleKeyboardOption:@"keyboard"];
+  assert( !keyboard_state( KEYBOARD_a ) && settings_current.joy_keyboard != [before[@"keyboard"] boolValue] );
+  [worker toggleKeyboardOption:@"keyboard"];
+  assert( ![worker toggleKeyboardOption:@"machine"] && [[worker settingsSnapshot] isEqual:before] );
+  [worker nmi];
+  int count = 0;
+  event_foreach( count_nmi, &count );
+  assert( count == 1 );
+  event_remove_type( z80_nmi_event );
+  fprintf( stderr, "host-controls: NMI and held keyboard mode changes passed\n" );
+}
 
 static void
 check_recording_menus( Emulator *worker, RecordingState expected )
@@ -708,7 +774,7 @@ check_recording_commands( Emulator *worker )
   assert( fuse_host_play_rzx( path, &request ) == FUSE_HOST_OPERATION_OK );
   check_recording_menus( worker, RecordingRZXPlayback );
   [worker pause];
-  [worker reset];
+  assert( [worker resetMachineHard:NO] == FUSE_HOST_OPERATION_OK );
   check_recording_menus( worker, 0 );
   [worker unpause];
 
@@ -999,7 +1065,8 @@ probe_host_rom_init( int argc, char **argv )
   BOOL saved = !strcmp( mode, "saved" );
   BOOL guarded = !strcmp( mode, "guarded" );
   BOOL invalid = !strcmp( mode, "invalid-machine" );
-  BOOL terminal = !strcmp( mode, "runtime-failure" );
+  BOOL reset_failure = !strcmp( mode, "reset-failure" );
+  BOOL terminal = !strcmp( mode, "runtime-failure" ) || reset_failure;
   BOOL breakpoint = strstr( mode, "-breakpoint" ) != NULL;
   BOOL autosave = terminal || !strncmp( mode, "autosave", 8 );
   resource_path = ( missing || optional || saved || guarded || terminal ) ?
@@ -1086,7 +1153,8 @@ probe_host_rom_init( int argc, char **argv )
   } else {
     BOOL disk = !strncmp( mode, "disk-", 5 );
     BOOL disk_bank = disk && strcmp( mode, "disk-plus3" ) && strcmp( mode, "disk-inactive" );
-    assert( result == FUSE_INIT_READY && requests == ( mdr || endpoints || disk_bank ? 2 : 1 ) && acquired == requests );
+    BOOL multiface = !strcmp( mode, "multiface" );
+    assert( result == FUSE_INIT_READY && requests == ( mdr || endpoints || disk_bank || multiface ? 2 : 1 ) && acquired == requests );
     assert( !!memory_custom_rom() == custom );
     assert( fuse_host_copy_settings( &copy ) == FUSE_HOST_OPERATION_OK );
     assert( !cocoa_copy_rom_settings( &restored, copy, 0 ) );
@@ -1108,6 +1176,8 @@ probe_host_rom_init( int argc, char **argv )
       fuse_disk_drive_info_free( info );
     }
     if( disk ) check_generic_disk( &dispatch, mode );
+    if( multiface || !strcmp( mode, "disk-didaktik80" ) )
+      check_machine_buttons( [Emulator instance], !multiface, multiface );
     if( !strncmp( mode, "storage-", 8 ) ) check_storage( &dispatch, mode + 8 );
     if( !strcmp( mode, "if2" ) ) {
       fuse_cartridge_info *info = NULL;
@@ -1124,7 +1194,9 @@ probe_host_rom_init( int argc, char **argv )
       NSString *override = @( getenv( "FUSE_ROM_OVERRIDE" ) );
       libspectrum_byte original, byte;
       [worker pause];
+      check_machine_buttons( worker, NO, NO );
       check_keyboard( worker );
+      check_keyboard_modes( worker );
       check_gamepads( worker );
       check_mouse( worker );
       NSDictionary *opening = [worker settingsSnapshot];
@@ -1161,7 +1233,7 @@ probe_host_rom_init( int argc, char **argv )
       assert( [baseline[@"count"] integerValue] > 20 && ![baseline[@"locations"] count] );
       assert( [worker pokeFinder:PokeFinderExact value:1] );
       assert( [[worker pokeFinder:PokeFinderExact value:2][@"count"] isEqual:@0] );
-      assert( fuse_host_reset( FUSE_HOST_RESET_HARD ) == FUSE_HOST_OPERATION_OK );
+      assert( [worker resetMachineHard:YES] == FUSE_HOST_OPERATION_OK );
       assert( ![worker setTrainer:0 generation:generation enabled:YES value:1] );
       assert( [rows[0][@"trainer"] length] );
       /* A stale command cannot apply to the replacement RAM. Only reopening
@@ -1328,6 +1400,13 @@ probe_host_rom_init( int argc, char **argv )
     assert( !fuse_exiting );
     assert( ![worker runWorkerFrame:autosave budget:autosave ? 0 : 512] && fuse_exiting );
     assert( fuse_host_copy_settings( &copy ) == FUSE_HOST_OPERATION_EXITING && !copy );
+  } else if( reset_failure ) {
+    Emulator *worker = [Emulator instance];
+    [worker pause];
+    assert( [NSFileManager.defaultManager removeItemAtPath:@"48.rom" error:NULL] );
+    assert( [worker resetMachineHard:YES] == FUSE_HOST_OPERATION_FAILED );
+    assert( ![worker machineSnapshot] && !inbox.count );
+    [worker stop];
   } else if( terminal ) {
     Emulator *worker = [Emulator instance];
     [worker pause];

@@ -39,6 +39,15 @@
 @class SPUStandardUpdaterController;
 @class TapeBrowserController;
 
+typedef NS_OPTIONS( NSUInteger, MachineControls ) {
+  MachineControlsReady = 1 << 0,
+  MachineDidaktikSnap = 1 << 1,
+  MachineMultifaceRed = 1 << 2,
+  MachineKeyboardJoystick = 1 << 3,
+  MachineRecreatedKeyboard = 1 << 4,
+  MachineShiftedArrows = 1 << 5
+};
+
 @interface FuseController : NSObject
 {
   IBOutlet NSMenuItem *cartridge;
@@ -222,6 +231,7 @@
 - (void)ui_menu_activate_media_ide_zxmmc:(NSNumber*)active;
 - (void)ui_menu_activate_media_ide_zxmmc_eject:(NSNumber*)active;
 - (void)updateRecordingMenus:(RecordingState)state;
+- (void)updateMachineControls:(MachineControls)controls;
 - (void)ui_menu_activate_tape_record:(NSNumber*)active;
 
 - (void)openFile:(const char *)filename;

@@ -33,7 +33,6 @@
 #include "debugger/debugger.h"
 #include "divide.h"
 #include "divmmc.h"
-#include "event.h"
 #include "fuse.h"
 #include "fuse-host.h"
 #include "fuse-host-input.h"
@@ -49,8 +48,6 @@
 #include "machine.h"
 #include "menu.h"
 #include "ui/cocoa/cocoaui.h"
-#include "peripherals/disk/didaktik.h"
-#include "peripherals/multiface.h"
 #include "peripherals/joystick.h"
 #include "rzx.h"
 #include "settings.h"
@@ -432,6 +429,7 @@ cocoa_invalidate_disk_menus( void )
       [self publishMouseEnabledIfNeeded];
       [self publishDiskMenusIfNeeded];
       [self publishRecordingStateIfNeeded];
+      [self publishMachineControlsIfNeeded];
       [self serviceWorkerTurn];
       if( hostDiagnostics.count )
         cocoa_deliver_host_diagnostics( hostDiagnostics, receiveDiagnostics );
@@ -790,7 +788,7 @@ cocoa_capture_machine_error( const char *message )
 /* The panel lists individual physical locations only for small searches. */
 static const size_t pokeLocationLimit = 20;
 
--(BOOL) canAccessPausedMemory
+-(BOOL) canPerformPausedOperation
 {
   return isPaused && !fuse_exiting && !machineFailure && !decisionPending && !pendingSettings.candidate;
 }
@@ -800,7 +798,7 @@ static const size_t pokeLocationLimit = 20;
   fuse_host_operation_result result;
   fuse_poke_match *matches = NULL;
   size_t count = 0;
-  if( ![self canAccessPausedMemory] ) return nil;
+  if( ![self canPerformPausedOperation] ) return nil;
 
   switch( command ) {
   case PokeFinderOpen:
@@ -846,7 +844,7 @@ static const size_t pokeLocationLimit = 20;
   fuse_poke_match *matches = NULL;
   size_t count = 0;
   BOOL found = NO;
-  if( ![self canAccessPausedMemory] || bank < 0 || offset < 0 || offset >= 0x4000 ) return NO;
+  if( ![self canPerformPausedOperation] || bank < 0 || offset < 0 || offset >= 0x4000 ) return NO;
   if( fuse_host_copy_poke_matches( &matches, &count ) != FUSE_HOST_OPERATION_OK ) return NO;
   if( count <= pokeLocationLimit ) {
     for( size_t i = 0; i < count; i++ ) {
@@ -870,7 +868,7 @@ static const size_t pokeLocationLimit = 20;
 
 -(BOOL) transferBinary:(bycopy NSString *)path start:(NSUInteger)start length:(NSUInteger)length load:(BOOL)load
 {
-  if( ![self canAccessPausedMemory] || !path.length ) return NO;
+  if( ![self canPerformPausedOperation] || !path.length ) return NO;
   const char *filename = path.fileSystemRepresentation;
   fuse_host_operation_result result = load ? fuse_host_load_binary( filename, start, length ) :
                                              fuse_host_save_binary( filename, start, length );
@@ -880,7 +878,7 @@ static const size_t pokeLocationLimit = 20;
 -(bycopy NSArray *) trainerSnapshot
 {
   fuse_pok_trainers *info = NULL;
-  if( ![self canAccessPausedMemory] ||
+  if( ![self canPerformPausedOperation] ||
       fuse_host_copy_pok_trainers( &info ) != FUSE_HOST_OPERATION_OK ) return nil;
   NSMutableArray *rows = [NSMutableArray arrayWithCapacity:info->count];
   for( size_t i = 0; i < info->count; i++ ) {
@@ -898,14 +896,14 @@ static const size_t pokeLocationLimit = 20;
 
 -(BOOL) setTrainer:(NSUInteger)index generation:(uint64_t)generation enabled:(BOOL)enabled value:(int)value
 {
-  return [self canAccessPausedMemory] &&
+  return [self canPerformPausedOperation] &&
          fuse_host_set_pok_trainer( generation, index, enabled, value ) == FUSE_HOST_OPERATION_OK;
 }
 
 -(bycopy NSData *) mappedMemorySnapshot
 {
   const size_t length = 0x10000;
-  if( ![self canAccessPausedMemory] ) return nil;
+  if( ![self canPerformPausedOperation] ) return nil;
 
   libspectrum_byte *bytes = malloc( length );
   if( !bytes ) return nil;
@@ -955,10 +953,8 @@ apply_adapter_edits( NSDictionary *edits )
   }
 }
 
--(NSDictionary *) finishSettings:(worker_settings_outcome)outcome edits:(NSDictionary *)edits
+-(NSArray *) finishMachineErrors:(NSString *)terminalFallback
 {
-  NSMutableDictionary *reply = [NSMutableDictionary dictionaryWithObject:@(outcome.result)
-                                                                  forKey:@"result"];
   /* The bulk host reports errors through the inbox rather than cocoaerror.
      Consume only errors from this call; keep unrelated notices for AppKit. */
   NSUInteger i = selectionStart;
@@ -973,14 +969,23 @@ apply_adapter_edits( NSDictionary *edits )
   }
   NSArray *errors = selectionErrors;
   selectionErrors = nil;
-  if( outcome.result == FUSE_HOST_OPERATION_FAILED ) {
-    NSString *reason = errors.count ? [errors componentsJoinedByString:@"\n"] :
-      @"The emulator could not apply the new settings.";
+  if( terminalFallback ) {
+    NSString *reason = errors.count ? [errors componentsJoinedByString:@"\n"] : terminalFallback;
     machineFailure = [[reason stringByAppendingString:@"\n\nFuse can’t continue and will quit."] copy];
-  } else if( outcome.result == FUSE_HOST_OPERATION_NEEDS_RESET ) {
+  }
+  return errors;
+}
+
+-(NSDictionary *) finishSettings:(worker_settings_outcome)outcome edits:(NSDictionary *)edits
+{
+  NSMutableDictionary *reply = [NSMutableDictionary dictionaryWithObject:@(outcome.result)
+                                                                  forKey:@"result"];
+  NSArray *errors = [self finishMachineErrors:outcome.result == FUSE_HOST_OPERATION_FAILED ?
+                     @"The emulator could not apply the new settings." : nil];
+  if( outcome.result == FUSE_HOST_OPERATION_NEEDS_RESET ) {
     pendingEdits = [edits copy];
     reply[@"generation"] = @(pendingSettings.generation);
-  } else if( outcome.actual ) {
+  } else if( !machineFailure && outcome.actual ) {
     /* An accepted explicit edit supersedes a temporary launch override. */
     for( NSString *key in edits ) [temporaryLaunchKeys removeObject:key];
     apply_adapter_edits( edits );
@@ -1001,6 +1006,12 @@ apply_adapter_edits( NSDictionary *edits )
   if( cocoa_merge_host_values( edited, edits ) ) {
     fuse_host_free_settings( edited );
     return @{ @"result": @(FUSE_HOST_OPERATION_INVALID_ARGUMENT) };
+  }
+  if( ( edited->recreated_spectrum != settings_current.recreated_spectrum ||
+        edited->keyboard_arrows_shifted != settings_current.keyboard_arrows_shifted ) &&
+      ![self releaseKeyboardForModeChange] ) {
+    fuse_host_free_settings( edited );
+    return @{ @"result": @(FUSE_HOST_OPERATION_BUSY) };
   }
   begin_settings_errors( hostDiagnostics );
   worker_settings_outcome outcome = worker_settings_submit( &pendingSettings, &settings_current, edited );
@@ -1028,19 +1039,24 @@ apply_adapter_edits( NSDictionary *edits )
   return [self finishSettings:outcome edits:edits];
 }
 
--(void) reset
+-(int) resetMachineHard:(BOOL)hard
 {
-  if( !stop_rzx_before_reset() ) machine_reset( 0 );
-}
-
--(void) hard_reset
-{
-  if( !stop_rzx_before_reset() ) machine_reset( 1 );
+  if( ![self canPerformPausedOperation] ) return FUSE_HOST_OPERATION_BUSY;
+  if( stop_rzx_before_reset() ) return FUSE_HOST_OPERATION_CANCELLED;
+  begin_settings_errors( hostDiagnostics );
+  fuse_host_operation_result result = fuse_host_reset( hard ? FUSE_HOST_RESET_HARD : FUSE_HOST_RESET_SOFT );
+  if( result == FUSE_HOST_OPERATION_FAILED ) {
+    [self finishMachineErrors:@"The emulator could not reset the machine."];
+  } else {
+    /* Leave non-terminal host diagnostics for the normal delivery path. */
+    selectionErrors = nil;
+  }
+  return result;
 }
 
 -(void) nmi
 {
-  event_add( 0, z80_nmi_event );
+  if( [self canPerformPausedOperation] ) fuse_host_nmi();
 }
 
 -(int) checkMediaChanged
@@ -1206,19 +1222,41 @@ apply_adapter_edits( NSDictionary *edits )
   settings_defaults( &settings_current );
 }
 
--(void) joystickToggleKeyboard
+-(void) publishMachineControlsIfNeeded
 {
-  settings_current.joy_keyboard = !settings_current.joy_keyboard;
+  int snap, red;
+  if( fuse_exiting || machineFailure || decisionPending || pendingSettings.candidate ) return;
+  if( fuse_host_machine_button_available( FUSE_MACHINE_BUTTON_DIDAKTIK_SNAP, &snap ) != FUSE_HOST_OPERATION_OK ||
+      fuse_host_machine_button_available( FUSE_MACHINE_BUTTON_MULTIFACE_RED, &red ) != FUSE_HOST_OPERATION_OK ) return;
+
+  MachineControls controls = MachineControlsReady;
+  if( snap ) controls |= MachineDidaktikSnap;
+  if( red ) controls |= MachineMultifaceRed;
+  if( settings_current.joy_keyboard ) controls |= MachineKeyboardJoystick;
+  if( settings_current.recreated_spectrum ) controls |= MachineRecreatedKeyboard;
+  if( settings_current.keyboard_arrows_shifted ) controls |= MachineShiftedArrows;
+  if( controls == publishedMachineControls ) return;
+  publishedMachineControls = controls;
+  dispatch_async( dispatch_get_main_queue(), ^{
+    [[FuseController singleton] updateMachineControls:controls];
+  });
 }
 
--(void) keyboardToggleRecreatedZXSpectrum
+-(bycopy NSDictionary *) toggleKeyboardOption:(bycopy NSString *)key
 {
-  settings_current.recreated_spectrum = !settings_current.recreated_spectrum;
-}
-
--(void) keyboardToggleArrowsShifted
-{
-  settings_current.keyboard_arrows_shifted = !settings_current.keyboard_arrows_shifted;
+  if( ![self canPerformPausedOperation] ) return nil;
+  if( [key isEqual:@"keyboard"] ) {
+    /* The keyboard joystick gate is a Cocoa extension, not a runtime field. */
+    if( ![self releaseKeyboardForModeChange] ) return nil;
+    settings_current.joy_keyboard = !settings_current.joy_keyboard;
+    return @{ @"result": @(FUSE_HOST_OPERATION_OK),
+              @"values": @{ key: @(settings_current.joy_keyboard) } };
+  }
+  BOOL current;
+  if( [key isEqual:@"recreatedspectrum"] ) current = settings_current.recreated_spectrum;
+  else if( [key isEqual:@"keyboardarrowsshifted"] ) current = settings_current.keyboard_arrows_shifted;
+  else return nil;
+  return [self submitSettings:@{ key: @(!current) }];
 }
 
 -(int) rzxStartPlayback:(const char *)filename
@@ -1606,6 +1644,18 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
   return FUSE_HOST_OPERATION_OK;
 }
 
+-(BOOL) releaseKeyboardForModeChange
+{
+  /* Pause has withdrawn pad mappings. Release the old keyboard translation
+     as for a shortcut, without touching mouse buttons or synthetic typing. */
+  if( pendingInput.count || fuse_engine_check_operation() != FUSE_HOST_OPERATION_OK ) return NO;
+  BOOL wasCommand = commandDown;
+  if( [self applyFlags:NSEventModifierFlagCommand] != FUSE_HOST_OPERATION_OK ) return NO;
+  commandDown = wasCommand;
+  reset_keystate();
+  return YES;
+}
+
 -(oneway void) flagsChanged:(NSUInteger)flags
 {
   [self submitKeyboard:^fuse_host_operation_result(Emulator *worker) {
@@ -1807,13 +1857,14 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
 
 -(void) didaktik80Snap
 {
-  didaktik80_snap = 1;
-  event_add( 0, z80_nmi_event );
+  if( !fuse_exiting && !machineFailure && !decisionPending && !pendingSettings.candidate )
+    fuse_host_press_machine_button( FUSE_MACHINE_BUTTON_DIDAKTIK_SNAP );
 }
 
 -(void) multifaceRedButton
 {
-  multiface_red_button();
+  if( !fuse_exiting && !machineFailure && !decisionPending && !pendingSettings.candidate )
+    fuse_host_press_machine_button( FUSE_MACHINE_BUTTON_MULTIFACE_RED );
 }
 
 @end

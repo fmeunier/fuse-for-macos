@@ -274,7 +274,7 @@
                             <menuItem title="Multiface Red Button" tag="175" id="ncw-iv-4qT">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
-                                    <action selector="multiface_red_button:" target="-1" id="mhc-RW-iXN"/>
+                                    <action selector="multiface_red_button:" target="346" id="mhc-RW-iXN"/>
                                 </connections>
                             </menuItem>
                             <menuItem title="Didaktik SNAP" tag="174" id="pU6-Mj-mxj">
@@ -325,20 +325,17 @@
                             <menuItem title="Bind Keys to Joystick" keyEquivalent="j" id="965">
                                 <connections>
                                     <action selector="joystick_keyboard:" target="346" id="967"/>
-                                    <binding destination="922" name="value" keyPath="values.keyboard" id="966"/>
                                 </connections>
                             </menuItem>
                             <menuItem title="Use Shift with Cursor Keys" id="HVD-iV-22Y">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
                                     <action selector="keyboard_arrows_shifted:" target="346" id="Btx-5l-QE4"/>
-                                    <binding destination="922" name="value" keyPath="values.keyboardarrowsshifted" id="FsZ-Zf-OOq"/>
                                 </connections>
                             </menuItem>
                             <menuItem title="Use Recreated ZX Spectrum Keyboard" keyEquivalent="r" id="fmf-63-FJ7">
                                 <connections>
                                     <action selector="keyboard_recreated:" target="346" id="aCs-o3-Wa2"/>
-                                    <binding destination="922" name="value" keyPath="values.recreatedspectrum" id="7uO-2R-eYf"/>
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="eIS-Nr-x4v"/>

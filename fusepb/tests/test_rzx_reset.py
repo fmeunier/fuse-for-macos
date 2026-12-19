@@ -56,7 +56,10 @@ static int fuse_host_stop_rzx(void) {
   stopped++;
   return 0;
 }
-static int machine_reset(int hard) {
+typedef int fuse_host_operation_result;
+enum { FUSE_HOST_RESET_SOFT, FUSE_HOST_RESET_HARD };
+static int fuse_exiting;
+static int fuse_host_reset(int hard) {
   assert(!rzx_playback && !rzx_recording);
   reset_count++; last_hard = hard; return 0;
 }
@@ -65,9 +68,9 @@ static _Thread_local NSUInteger selectionStart;
 enum { FUSE_DIAGNOSTIC_ERROR = 2 };
 BOOL cocoa_capture_machine_error(const char *message);
 static NSDictionary *pendingEdits;
-static struct { unsigned long generation; int question; } pendingSettings;
+static struct { unsigned long generation; int question; void *candidate; } pendingSettings;
 enum { FUSE_HOST_OPERATION_OK, FUSE_HOST_OPERATION_CANCELLED, FUSE_HOST_OPERATION_STALE,
-       FUSE_HOST_OPERATION_NEEDS_RESET, FUSE_HOST_OPERATION_FAILED, WORKER_SETTINGS_SELECT_MACHINE };
+       FUSE_HOST_OPERATION_NEEDS_RESET, FUSE_HOST_OPERATION_FAILED, FUSE_HOST_OPERATION_BUSY, WORKER_SETTINGS_SELECT_MACHINE };
 typedef struct { int result; void *actual; int rzx_stop_failed; } worker_settings_outcome;
 static int switches, terminal;
 static worker_settings_outcome worker_settings_reply(void *pending, unsigned long generation,
@@ -89,8 +92,7 @@ static NSDictionary *cocoa_host_preference_values(void *actual) { assert(0); ret
 static void fuse_host_free_settings(void *actual) { assert(0); }
 @interface TestEmulator : NSObject { @public NSString *machineFailure; NSMutableArray *hostDiagnostics; NSMutableSet *temporaryLaunchKeys; int isPaused, decisionPending; }
 - (bycopy NSDictionary *)answerSettings:(unsigned long)generation approve:(BOOL)approve;
-- (void)reset;
-- (void)hard_reset;
+- (int)resetMachineHard:(BOOL)hard;
 @end
 @implementation TestEmulator
 '''
@@ -114,13 +116,16 @@ int main(void) {
     libspectrum_error_function_t old = libspectrum_error_function;
     libspectrum_error_function = ui_libspectrum_error;
     TestEmulator *emulator = [TestEmulator new];
-    start_replay(); [emulator reset];
+    start_replay();
+    assert([emulator resetMachineHard:NO] == FUSE_HOST_OPERATION_BUSY && rzx_playback);
+    emulator->isPaused = 1;
+    assert([emulator resetMachineHard:NO] == FUSE_HOST_OPERATION_OK);
     assert(stopped == 1 && reset_count == 1 && !last_hard);
     assert(!console_count && !dialog_count);
-    start_replay(); [emulator hard_reset];
+    start_replay(); assert([emulator resetMachineHard:YES] == FUSE_HOST_OPERATION_OK);
     assert(stopped == 2 && reset_count == 2 && last_hard);
     assert(!console_count && !dialog_count);
-    start_replay(); fail_stop = 1; [emulator reset];
+    start_replay(); fail_stop = 1; assert([emulator resetMachineHard:NO] == FUSE_HOST_OPERATION_CANCELLED);
     assert(rzx_playback && reset_count == 2); fail_stop = 0;
     /* Real library mismatch must still be an error; only the raw detail is
        console-only. This is not the deliberate-reset path above. */
@@ -129,10 +134,10 @@ int main(void) {
     assert(console_count == 1 && !dialog_count);
     emit(LIBSPECTRUM_ERROR_CORRUPT, "unrelated error %d", 4);
     assert(dialog_count == 1);
-    [emulator reset]; assert(!rzx_playback && reset_count == 3);
-    rzx_recording = 1; [emulator hard_reset];
+    [emulator resetMachineHard:NO]; assert(!rzx_playback && reset_count == 3);
+    rzx_recording = 1; [emulator resetMachineHard:YES];
     assert(!rzx_recording && reset_count == 4 && last_hard);
-    fail_stop = 1; rzx_recording = 1; [emulator reset];
+    fail_stop = 1; rzx_recording = 1; [emulator resetMachineHard:NO];
     assert(rzx_recording && reset_count == 4);
     rzx_recording = 0;
     fail_stop = 0; start_replay();
@@ -168,10 +173,11 @@ def main():
             function(emulator, 'static int\nstop_rzx_before_reset(') + '\n' +
             function(emulator, 'static void\nbegin_settings_errors(') + '\n' +
             function(emulator, 'BOOL\ncocoa_capture_machine_error(') + '\n' +
+            function(emulator, '-(NSArray *) finishMachineErrors:') + '\n' +
+            function(emulator, '-(BOOL) canPerformPausedOperation') + '\n' +
             function(emulator, '-(NSDictionary *) finishSettings:') + '\n' +
             function(emulator, '-(bycopy NSDictionary *) answerSettings:') + '\n' +
-            function(emulator, '-(void) reset\n') + '\n' +
-            function(emulator, '-(void) hard_reset\n') + SUFFIX)
+            function(emulator, '-(int) resetMachineHard:') + SUFFIX)
   deps = ROOT / 'fusepb/build/Fuse.build/DerivedSources/deps'
   spectrum = deps / 'libspectrum-prefix'
   with tempfile.TemporaryDirectory(prefix='fuse-rzx-reset-') as directory:

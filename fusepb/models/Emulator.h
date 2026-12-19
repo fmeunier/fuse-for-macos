@@ -48,6 +48,7 @@ BOOL cocoa_capture_machine_error( const char *message );
   BOOL audioWaiting;
   NSString *machineFailure;
   RecordingState publishedRecordingState;
+  NSUInteger publishedMachineControls;
   NSMutableArray *hostDiagnostics;
   void (^receiveDiagnostics)(NSArray *);
   NSDictionary *exitPreferences;
@@ -115,8 +116,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(bycopy NSDictionary *) settingsSnapshot;
 -(bycopy NSDictionary *) submitSettings:(bycopy NSDictionary *)edits;
 -(bycopy NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve;
--(void) reset;
--(void) hard_reset;
+-(int) resetMachineHard:(BOOL)hard;
 -(void) nmi;
 -(int) checkMediaChanged;
 -(void) checkMediaChangedForClose;
@@ -139,9 +139,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 
 -(void) settingsResetDefaults;
 
--(void) joystickToggleKeyboard;
--(void) keyboardToggleRecreatedZXSpectrum;
--(void) keyboardToggleArrowsShifted;
+-(bycopy NSDictionary *) toggleKeyboardOption:(bycopy NSString *)key;
 
 -(int) rzxStartPlayback:(const char *)filename;
 -(RecordingState) recordingState;

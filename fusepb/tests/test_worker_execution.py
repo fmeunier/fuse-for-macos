@@ -75,6 +75,8 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
     if 'execution: logging errors and retry while stopped passed' not in output or not (home / 'retry.profile').is_file():
       raise RuntimeError('Missing logging failure/retry coverage')
   elif not settings_failure:
+    if 'execution: machine menus and keyboard readback passed' not in output:
+      raise RuntimeError('Missing native machine controls coverage')
     if 'execution: native mouse capture and release passed' not in output:
       raise RuntimeError('Missing native mouse input coverage')
     if not (home / 'AY é.psg').read_bytes().startswith(b'PSG\x1a'):

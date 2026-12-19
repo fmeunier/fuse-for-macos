@@ -94,8 +94,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(NSDictionary *) settingsSnapshot;
 -(NSDictionary *) submitSettings:(NSDictionary *)edits;
 -(NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve;
--(void) reset;
--(void) hard_reset;
+-(void) resetMachineHard:(BOOL)hard;
 -(void) nmi;
 
 -(void) diskInsertNew:(int)which;
@@ -113,9 +112,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(NSNumber *) performLoggingCommand:(LoggingCommand)command path:(NSString *)path;
 -(void) settingsResetDefaults;
 -(void) fullscreen;
--(void) joystickToggleKeyboard;
--(void) keyboardToggleRecreatedZXSpectrum;
--(void) keyboardToggleArrowsShifted;
+-(void) toggleKeyboardOption:(NSString *)key;
 
 -(RecordingState) recordingState;
 -(void) rzxInsertSnap;

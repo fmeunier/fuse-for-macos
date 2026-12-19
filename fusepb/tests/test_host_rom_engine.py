@@ -42,7 +42,7 @@ def main():
                    'storage-unavailable', 'endpoints', 'endpoints-missing',
                    'dirty-tape-save', 'dirty-tape-discard', 'dirty-tape-cancel', 'dirty-tape-failure',
                    'dirty-zxcf-save', 'dirty-zxcf-discard', 'dirty-zxcf-cancel',
-                   'invalid-machine', 'diagnostics', 'runtime-failure', 'no-save-breakpoint',
+                   'invalid-machine', 'diagnostics', 'runtime-failure', 'reset-failure', 'multiface', 'no-save-breakpoint',
                    'autosave', 'autosave-debugger', 'autosave-breakpoint'):
         if mode.startswith('autosave-'):
           subprocess.run(['defaults', 'write', domain, 'speed', '-int', '109'], check=True)
@@ -55,7 +55,7 @@ def main():
             data = bytearray(override.read_bytes())
             data[-1] ^= 1
             override.write_bytes(data)
-        elif mode in ('optional', 'guarded', 'saved', 'runtime-failure'):
+        elif mode in ('optional', 'guarded', 'saved', 'runtime-failure', 'reset-failure'):
           shutil.copyfile(contents / 'Resources/48.rom', work / '48.rom')
           if mode == 'saved':
             shutil.copyfile(contents / 'Resources/128-0.rom', work / '128-0.rom')
@@ -67,7 +67,10 @@ def main():
                    FUSE_TEST_RECORDING=str(work / 'after-snapshot.rzx'),
                    HOME=str(work), CFFIXED_USER_HOME=str(work))
         command = [exe, '--no-sound', '--no-confirm-actions', '--speed=117']
-        if not mode.startswith('autosave') and mode != 'runtime-failure':
+        if mode == 'multiface':
+          override.write_bytes(bytes(8192))
+          command.extend(['--multiface1', '--rom-multiface1=' + str(override)])
+        if not mode.startswith('autosave') and mode not in ('runtime-failure', 'reset-failure'):
           command.append('--no-autosave-settings')
         if mode == 'launch-path':
           command.extend(['-m', '48', '--snapshot=overridden.szx',

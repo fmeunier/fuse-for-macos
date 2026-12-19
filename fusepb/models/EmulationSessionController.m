@@ -13,6 +13,7 @@
 #import "EmulationSessionController.h"
 #import "FuseController.h"
 
+#include "fuse-host-input.h"
 #include "settings_cocoa.h"
 
 @implementation EmulationSessionController
@@ -336,13 +337,14 @@ overlay_item_state( ui_statusbar_state state )
   return stop_requested ? nil : [proxy_emulator answerSettings:generation approve:approve];
 }
 
--(void) reset
+-(void) resetMachineHard:(BOOL)hard
 {
-  [proxy_emulator reset];
-}
--(void) hard_reset
-{
-  [proxy_emulator hard_reset];
+  if( [self isStopping] ) return;
+  [self pause];
+  if( [proxy_emulator resetMachineHard:hard] == FUSE_HOST_OPERATION_FAILED )
+    [self stop];
+  else
+    [self unpause];
 }
 -(void) nmi
 {
@@ -405,17 +407,18 @@ overlay_item_state( ui_statusbar_state state )
 {
   [display_presenter performFullscreen];
 }
--(void) joystickToggleKeyboard
+-(void) toggleKeyboardOption:(NSString *)key
 {
-  [proxy_emulator joystickToggleKeyboard];
-}
--(void) keyboardToggleRecreatedZXSpectrum
-{
-  [proxy_emulator keyboardToggleRecreatedZXSpectrum];
-}
--(void) keyboardToggleArrowsShifted
-{
-  [proxy_emulator keyboardToggleArrowsShifted];
+  if( [self isStopping] ) return;
+  [self pause];
+  NSDictionary *reply = [proxy_emulator toggleKeyboardOption:key];
+  if( [reply[@"result"] intValue] == FUSE_HOST_OPERATION_FAILED ) {
+    [self stop];
+    return;
+  }
+  NSNumber *actual = reply[@"values"][key];
+  if( actual ) [NSUserDefaults.standardUserDefaults setObject:actual forKey:key];
+  [self unpause];
 }
 
 -(RecordingState) recordingState

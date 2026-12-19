@@ -325,6 +325,36 @@ logging_item( NSMenu *menu, SEL action )
   return nil;
 }
 
+static void
+check_machine_controls( unsigned phase )
+{
+  EmulationSessionController *session = [EmulationSessionController instance];
+  NSDictionary *keys = @{ @"joystick_keyboard:": @"keyboard",
+                          @"keyboard_recreated:": @"recreatedspectrum",
+                          @"keyboard_arrows_shifted:": @"keyboardarrowsshifted" };
+  [session pause];
+  NSDictionary *before = [session settingsSnapshot];
+  assert( before );
+  for( NSString *name in @[ @"multiface_red_button:", @"didaktik80_snap:" ] ) {
+    NSMenuItem *item = logging_item( NSApp.mainMenu, NSSelectorFromString( name ) );
+    assert( item.target && ![(id<NSMenuItemValidation>)item.target validateMenuItem:item] );
+  }
+  for( NSString *name in keys ) {
+    NSString *key = keys[name];
+    NSMenuItem *item = logging_item( NSApp.mainMenu, NSSelectorFromString( name ) );
+    assert( item.target && [(id<NSMenuItemValidation>)item.target validateMenuItem:item] );
+    assert( before[key] && item.state == [before[key] boolValue] );
+    if( phase > 1 ) assert( [NSUserDefaults.standardUserDefaults boolForKey:key] == item.state );
+    if( phase == 3 ) continue;
+    assert( [NSApp sendAction:item.action to:item.target from:item] );
+    NSNumber *actual = [session settingsSnapshot][key];
+    assert( actual && actual.boolValue != [before[key] boolValue] );
+    assert( [NSUserDefaults.standardUserDefaults boolForKey:key] == actual.boolValue );
+  }
+  [session unpause];
+  if( phase == 3 ) fprintf( stderr, "execution: machine menus and keyboard readback passed\n" );
+}
+
 static NSString *loggingPath;
 static unsigned loggingPanels, loggingErrors;
 
@@ -422,6 +452,7 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
       return;
     }
     phase++;
+    check_machine_controls( phase );
     NSDictionary *model = [[EmulationSessionController instance] machineSnapshot];
     assert( [model[@"id"] isEqual:( phase == 2 ? @"48_ntsc" : @"48" )] );
     if( phase == 1 ) {

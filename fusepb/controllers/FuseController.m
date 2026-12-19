@@ -72,11 +72,10 @@ int cocoaui_confirm( const char *message );
 static BOOL sparkle_updater_configured();
 
 static int dockEject = 0;
-static int didaktik80Snap = 0;
+static MachineControls machineControls;
 static int if2Eject = 0;
 static BOOL diskLoadedA, diskLoadedB;
 static RecordingState recordingState;
-static int multiface = 0;
 static BOOL psgActive;
 static int ideDivideEjectMaster = 0;
 static int ideDivideEjectSlave = 0;
@@ -616,11 +615,7 @@ error:
 
 - (IBAction)reset:(id)sender
 {
-  [[EmulationSessionController instance] pause];
-
-  [[EmulationSessionController instance] reset];
-
-  [[EmulationSessionController instance] unpause];
+  [[EmulationSessionController instance] resetMachineHard:NO];
 }
 
 - (IBAction)nmi:(id)sender
@@ -922,28 +917,24 @@ save_as_exit:
 
 - (IBAction)hard_reset:(id)sender
 {
-  [[EmulationSessionController instance] pause];
-
-  [[EmulationSessionController instance] hard_reset];
-
-  [[EmulationSessionController instance] unpause];
+  [[EmulationSessionController instance] resetMachineHard:YES];
 }
 
 - (IBAction)joystick_keyboard:(id)sender
 {
-  [[EmulationSessionController instance] joystickToggleKeyboard];
+  [[EmulationSessionController instance] toggleKeyboardOption:@"keyboard"];
   [self releaseCmdKeys:@"j" withCode:QZ_j];
 }
 
 - (IBAction)keyboard_recreated:(id)sender
 {
-  [[EmulationSessionController instance] keyboardToggleRecreatedZXSpectrum];
+  [[EmulationSessionController instance] toggleKeyboardOption:@"recreatedspectrum"];
   [self releaseCmdKeys:@"r" withCode:QZ_r];
 }
 
 - (IBAction)keyboard_arrows_shifted:(id)sender
 {
-  [[EmulationSessionController instance] keyboardToggleArrowsShifted];
+  [[EmulationSessionController instance] toggleKeyboardOption:@"keyboardarrowsshifted"];
 }
 
 - (IBAction)tape_clear:(id)sender
@@ -1493,18 +1484,22 @@ save_as_exit:
                                                   @"Stop Recording"];
 }
 
-- (void)ui_menu_activate_didaktik80_snap:(NSNumber*)active
+- (void)updateMachineControls:(MachineControls)controls
 {
-  didaktik80Snap = [active boolValue];
-}
-
-- (void)ui_menu_activate_multiface:(NSNumber*)active
-{
-  multiface = [active boolValue];
+  if( [[EmulationSessionController instance] isStopping] ) return;
+  machineControls = controls;
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem*)menuItem
 {
+  MachineControls option = 0;
+  if( menuItem.action == @selector( joystick_keyboard: ) ) option = MachineKeyboardJoystick;
+  else if( menuItem.action == @selector( keyboard_recreated: ) ) option = MachineRecreatedKeyboard;
+  else if( menuItem.action == @selector( keyboard_arrows_shifted: ) ) option = MachineShiftedArrows;
+  if( option ) {
+    menuItem.state = ( machineControls & option ) ? NSControlStateValueOn : NSControlStateValueOff;
+    return !!( machineControls & MachineControlsReady );
+  }
   if( [menuItem action] == @selector( checkForUpdates: ) ) {
     if( !sparkleUpdaterController ) return NO;
 
@@ -1623,10 +1618,10 @@ save_as_exit:
   case 173:
     return !!( recordingState & RecordingMovieActive );
   case 174:
-    return didaktik80Snap == 0 ? NO : YES;
+    return !!( machineControls & MachineDidaktikSnap );
     break;
   case 175:
-    return multiface == 0 ? NO : YES;
+    return !!( machineControls & MachineMultifaceRed );
     break;
   default:
     return YES;
@@ -2462,12 +2457,9 @@ ui_menu_activate( ui_menu_item item, int active )
     break;
 
   case UI_MENU_ITEM_MACHINE_DIDAKTIK80_SNAP:
-    method = @selector(ui_menu_activate_didaktik80_snap:);
-    break;
-
   case UI_MENU_ITEM_MACHINE_MULTIFACE:
-    method = @selector(ui_menu_activate_multiface:);
-    break;
+    /* The worker checks actual button availability between turns. */
+    return 0;
       
   default:
     ui_error( UI_ERROR_ERROR, "Attempt to activate unknown menu item %d",
