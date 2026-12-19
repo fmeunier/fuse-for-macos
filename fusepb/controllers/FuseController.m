@@ -48,7 +48,6 @@
 #include "fuse.h"
 #include "if1.h"
 #include "libspectrum.h"
-#include "movie.h"
 #include "rzx.h"
 #include "settings.h"
 #include "snapshot.h"
@@ -76,17 +75,7 @@ static int dockEject = 0;
 static int didaktik80Snap = 0;
 static int if2Eject = 0;
 static BOOL diskLoadedA, diskLoadedB;
-static int record = 1;
-static int recordFromSnapshot = 1;
-static int play = 1;
-static int stop = 0;
-static int insert_snap = 0;
-static int rollback = 0;
-static int rollback_to = 0;
-static int movieRecord = 1;
-static int movieRecordFromSnapshot = 1;
-static int movieStop = 0;
-static int moviePause = 0;
+static RecordingState recordingState;
 static int multiface = 0;
 static BOOL psgActive;
 static int ideDivideEjectMaster = 0;
@@ -643,11 +632,17 @@ error:
   [[EmulationSessionController instance] unpause];
 }
 
+static BOOL
+rzx_idle( RecordingState state )
+{
+  return ( state & RecordingReady ) && !( state & RecordingRZXActive );
+}
+
 - (IBAction)rzx_play:(id)sender
 {
   char *recording;
 
-  if( rzx_playback || rzx_recording ) return;
+  if( !rzx_idle( recordingState ) ) return;
 
   [[EmulationSessionController instance] pause];
 
@@ -680,7 +675,7 @@ error:
 {
   char *recording;
 
-  if( rzx_playback || rzx_recording ) return;
+  if( !rzx_idle( recordingState ) ) return;
 
   [[EmulationSessionController instance] pause];
 
@@ -700,7 +695,7 @@ error:
 {
   char *snap, *recording;
 
-  if( rzx_playback || rzx_recording ) return;
+  if( !rzx_idle( recordingState ) ) return;
 
   [[EmulationSessionController instance] pause];
 
@@ -739,10 +734,10 @@ error:
   char *rzx_filename;
   int error;
   
-  if( rzx_playback || rzx_recording ) return;
-  
+  if( !rzx_idle( recordingState ) ) return;
+
   [[EmulationSessionController instance] pause];
-  
+
   rzx_filename = cocoaui_openpanel_get_filename( @"Continue Recording", rzxFileTypes );
   if( !rzx_filename ) { [[EmulationSessionController instance] unpause]; return; }
   
@@ -764,10 +759,10 @@ error:
   char *rzx_filename;
   int error;
   
-  if( rzx_playback || rzx_recording ) return;
-  
+  if( !rzx_idle( recordingState ) ) return;
+
   [[EmulationSessionController instance] pause];
-  
+
   rzx_filename = cocoaui_openpanel_get_filename( @"Finalise Recording", rzxFileTypes );
   if( !rzx_filename ) { [[EmulationSessionController instance] unpause]; return; }
   
@@ -849,8 +844,6 @@ save_as_exit:
 
 - (IBAction)pause:(id)sender
 {
-  int error;
-
   if( paused ) {
     paused = 0;
     ui_statusbar_update( UI_STATUSBAR_ITEM_PAUSED,
@@ -859,12 +852,7 @@ save_as_exit:
   } else {
     [[EmulationSessionController instance] pause];
 
-    /* Stop recording any competition mode RZX file */
-    if( rzx_recording && rzx_competition_mode ) {
-      ui_error( UI_ERROR_INFO, "Stopping competition mode RZX recording" );
-      error = rzx_stop_recording(); if( error ) return;
-    }
-
+    /* Host pause owns competition finalisation, even on write failure. */
     paused = 1;
     ui_statusbar_update( UI_STATUSBAR_ITEM_PAUSED, UI_STATUSBAR_STATE_ACTIVE );
   }
@@ -1024,7 +1012,7 @@ save_as_exit:
 {
   char *rzx_file, *fmf_file;
   
-  if( rzx_playback || rzx_recording || movie_recording ) return;
+  if( !rzx_idle( recordingState ) || ( recordingState & RecordingMovieActive ) ) return;
   
   [[EmulationSessionController instance] pause];
   
@@ -1035,10 +1023,10 @@ save_as_exit:
   free( rzx_file );
   display_refresh_all();
   
-  if( rzx_playback ) {
+  if( [[EmulationSessionController instance] recordingState] & RecordingRZXPlayback ) {
     fmf_file = cocoaui_savepanel_get_filename( @"Record Movie File", @[@"fmf"] );
     if( !fmf_file ) {
-      rzx_stop_playback( 1 );
+      [[EmulationSessionController instance] rzxStop];
       [[EmulationSessionController instance] unpause];
       return;
     }
@@ -1046,7 +1034,6 @@ save_as_exit:
     [[EmulationSessionController instance] movieStartRecording:fmf_file];
     
     free( fmf_file );
-    ui_menu_activate( UI_MENU_ITEM_RECORDING, 1 );
   }
   
   [[EmulationSessionController instance] unpause];
@@ -1493,26 +1480,10 @@ save_as_exit:
 {
 }
 
-- (void)ui_menu_activate_recording:(NSNumber*)active
+- (void)updateRecordingMenus:(RecordingState)state
 {
-  record = recordFromSnapshot = play = ![active boolValue];
-  stop = [active boolValue];
-}
-
-- (void)ui_menu_activate_movie_recording:(NSNumber*)active
-{
-  movieRecord = movieRecordFromSnapshot = ![active boolValue];
-  movieStop = [active boolValue];
-}
-
-- (void)ui_menu_activate_movie_pause:(NSNumber*)active
-{
-  moviePause = [active boolValue];
-}
-                   
-- (void)ui_menu_activate_recording_rollback:(NSNumber*)active
-{
-  insert_snap = rollback = rollback_to = [active boolValue];
+  if( [[EmulationSessionController instance] isStopping] ) return;
+  recordingState = state;
 }
 
 - (void)ui_menu_activate_tape_record:(NSNumber*)active
@@ -1551,29 +1522,18 @@ save_as_exit:
     return psgActive;
     break;
   case 6:
-    return record == 0 ? NO : YES;
-    break;
   case 7:
-    return recordFromSnapshot == 0 ? NO : YES;
-    break;
   case 8:
-    return play == 0 ? NO : YES;
-    break;
+    return rzx_idle( recordingState );
   case 9:
-    return stop == 0 ? NO : YES;
-    break;
+    return !!( recordingState & RecordingRZXActive );
   case 12:
     return if2Eject == 0 ? NO : YES;
     break;
   case 17:
-    return insert_snap == 0 ? NO : YES;
-    break;
   case 18:
-    return rollback == 0 ? NO : YES;
-    break;
   case 19:
-    return rollback_to == 0 ? NO : YES;
-    break;
+    return ( recordingState & RecordingRZXWriting ) && !( recordingState & RecordingCompetition );
   case 51:
   case 61:
     return ideSimple8BitEjectMaster || ideZxataspEjectMaster || ideZxcfEject ||
@@ -1654,17 +1614,14 @@ save_as_exit:
     return diskLoadedB;
     break;
   case 170:
-    return movieRecord == 0 ? NO : YES;
-    break;
+    return ( recordingState & RecordingReady ) && !( recordingState & RecordingMovieActive );
   case 171:
-    return movieRecordFromSnapshot == 0 ? NO : YES;
-    break;
+    return rzx_idle( recordingState ) && !( recordingState & RecordingMovieActive );
   case 172:
-    return moviePause == 0 ? NO : YES;
-    break;
+    menuItem.title = ( recordingState & RecordingMoviePaused ) ? @"Resume" : @"Pause";
+    return !!( recordingState & RecordingMovieActive );
   case 173:
-    return movieStop == 0 ? NO : YES;
-    break;
+    return !!( recordingState & RecordingMovieActive );
   case 174:
     return didaktik80Snap == 0 ? NO : YES;
     break;
@@ -1701,7 +1658,7 @@ save_as_exit:
     return;
   }
 
-  if( rzx_playback || rzx_recording ) {
+  if( !rzx_idle( [[EmulationSessionController instance] recordingState] ) ) {
     utils_close_file( &file );
     return;
   }
@@ -1738,8 +1695,6 @@ save_as_exit:
   rzx = NULL;
 
   [[EmulationSessionController instance] rzxStartPlayback:filename];
-
-  if( rzx_playback ) ui_menu_activate( UI_MENU_ITEM_RECORDING, 1 );
 }
 
 - (void)awakeFromNib
@@ -2349,20 +2304,11 @@ ui_menu_activate( ui_menu_item item, int active )
     return 0;
 
   case UI_MENU_ITEM_RECORDING:
-    method = @selector(ui_menu_activate_recording:);
-    break;
-  
   case UI_MENU_ITEM_FILE_MOVIE_RECORDING:
-    method = @selector(ui_menu_activate_movie_recording:);
-    break;
-      
   case UI_MENU_ITEM_FILE_MOVIE_PAUSE:
-    method = @selector(ui_menu_activate_movie_pause:);
-    break;
-
   case UI_MENU_ITEM_RECORDING_ROLLBACK:
-    method = @selector(ui_menu_activate_recording_rollback:);
-    break;
+    /* Observe the complete state after the operation, not intermediate edges. */
+    return 0;
 
   case UI_MENU_ITEM_AY_LOGGING:
   case UI_MENU_ITEM_MACHINE_PROFILER:

@@ -22,6 +22,7 @@
 */
 
 #import <Cocoa/Cocoa.h>
+#import "models/RecordingState.h"
 
 #include "specplus3.h"
 #include "ui/ui.h"
@@ -220,8 +221,7 @@
 - (void)ui_menu_activate_media_ide_divmmc_eject:(NSNumber*)active;
 - (void)ui_menu_activate_media_ide_zxmmc:(NSNumber*)active;
 - (void)ui_menu_activate_media_ide_zxmmc_eject:(NSNumber*)active;
-- (void)ui_menu_activate_recording:(NSNumber*)active;
-- (void)ui_menu_activate_recording_rollback:(NSNumber*)active;
+- (void)updateRecordingMenus:(RecordingState)state;
 - (void)ui_menu_activate_tape_record:(NSNumber*)active;
 
 - (void)openFile:(const char *)filename;

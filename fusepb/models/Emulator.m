@@ -37,6 +37,7 @@
 #include "fuse.h"
 #include "fuse-host.h"
 #include "fuse-host-input.h"
+#include "fuse-host-media.h"
 #include "fuse-host-memory.h"
 #include "main.h"
 #include "CoreCommands.h"
@@ -48,7 +49,6 @@
 #include "machine.h"
 #include "menu.h"
 #include "ui/cocoa/cocoaui.h"
-#include "movie.h"
 #include "peripherals/disk/didaktik.h"
 #include "peripherals/multiface.h"
 #include "peripherals/joystick.h"
@@ -431,6 +431,7 @@ cocoa_invalidate_disk_menus( void )
       if( pendingInput.count ) [self drainInput];
       [self publishMouseEnabledIfNeeded];
       [self publishDiskMenusIfNeeded];
+      [self publishRecordingStateIfNeeded];
       [self serviceWorkerTurn];
       if( hostDiagnostics.count )
         cocoa_deliver_host_diagnostics( hostDiagnostics, receiveDiagnostics );
@@ -761,9 +762,8 @@ cocoa_invalidate_disk_menus( void )
 static int
 stop_rzx_before_reset( void )
 {
-  if( rzx_recording && rzx_stop_recording() ) return 1;
-  if( rzx_playback && rzx_stop_playback( 1 ) ) return 1;
-  return 0;
+  /* Idle is a successful no-op. Never reset after a failed finalisation. */
+  return fuse_host_stop_rzx() != FUSE_HOST_OPERATION_OK;
 }
 
 /* Collect only this synchronous selection's errors. Other threads and
@@ -1226,23 +1226,53 @@ apply_adapter_edits( NSDictionary *edits )
   return rzx_start_playback( filename, 0 );
 }
 
+-(RecordingState) recordingState
+{
+  fuse_movie_state movie;
+  if( fuse_exiting || machineFailure || decisionPending || pendingSettings.candidate ||
+      fuse_host_copy_movie_state( &movie ) != FUSE_HOST_OPERATION_OK ) return 0;
+
+  /* 1.10.2 has no RZX equivalent of copy_movie_state. */
+  RecordingState state = RecordingReady;
+  if( rzx_playback ) state |= RecordingRZXPlayback;
+  if( rzx_recording ) {
+    state |= RecordingRZXWriting;
+    if( rzx_competition_mode ) state |= RecordingCompetition;
+  }
+  if( movie != FUSE_MOVIE_IDLE ) state |= RecordingMovieActive;
+  if( movie == FUSE_MOVIE_PAUSED ) state |= RecordingMoviePaused;
+  return state;
+}
+
+-(void) publishRecordingStateIfNeeded
+{
+  RecordingState state = [self recordingState];
+  if( !state || state == publishedRecordingState ) return;
+  publishedRecordingState = state;
+  dispatch_async( dispatch_get_main_queue(), ^{
+    [[FuseController singleton] updateRecordingMenus:state];
+  });
+}
+
+/* Read back after failure too: a failed write may have ended recording. */
+-(int) performRecordingOperation:(fuse_host_operation_result (^)(void))operation
+                         failure:(const char *)message
+{
+  if( ![self recordingState] ) return 1;
+  NSUInteger first = hostDiagnostics.count;
+  fuse_host_operation_result result = operation();
+  if( result == FUSE_HOST_OPERATION_MEDIA_ERROR && message && hostDiagnostics.count == first )
+    cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR, message );
+  [self publishRecordingStateIfNeeded];
+  return result != FUSE_HOST_OPERATION_OK;
+}
+
 -(void) rzxInsertSnap
 {
-  libspectrum_snap *snap;
-  libspectrum_error error;
-
-  if( !rzx_recording ) return;
-
-  libspectrum_rzx_stop_input( rzx );
-
-  snap = libspectrum_snap_alloc();
-
-  error = snapshot_copy_to( snap );
-  if( error ) { libspectrum_snap_free( snap ); return; }
-
-  libspectrum_rzx_add_snap( rzx, snap, 0 );
-
-  libspectrum_rzx_start_input( rzx, tstates );
+  RecordingState state = [self recordingState];
+  if( !( state & RecordingRZXWriting ) || ( state & RecordingCompetition ) ) return;
+  [self performRecordingOperation:^{ return fuse_host_insert_rzx_snapshot(); }
+                         failure:"Could not insert a snapshot into the recording."];
 }
 
 -(void) rzxRollback
@@ -1267,13 +1297,14 @@ apply_adapter_edits( NSDictionary *edits )
 
 -(int) rzxStartRecording:(const char *)filename embedSnapshot:(int)flag
 {
-  return rzx_start_recording( filename, flag );
+  return [self performRecordingOperation:^{ return fuse_host_start_rzx_recording( filename, flag ); }
+                                 failure:"Could not start RZX recording."];
 }
 
 -(void) rzxStop
 {
-  if( rzx_recording ) rzx_stop_recording();
-  if( rzx_playback  ) rzx_stop_playback( 1 );
+  [self performRecordingOperation:^{ return fuse_host_stop_rzx(); }
+                         failure:"Could not stop the RZX session."];
 }
 
 -(int) rzxContinueRecording:(const char *)filename
@@ -1283,7 +1314,9 @@ apply_adapter_edits( NSDictionary *edits )
 
 -(int) rzxFinaliseRecording:(const char *)filename
 {
-  return rzx_finalise_recording(filename);
+  /* The native Finalise action reports the result itself. */
+  return [self performRecordingOperation:^{ return fuse_host_finalise_rzx( filename ); }
+                                 failure:NULL];
 }
 
 -(void) if1MdrNew:(int)drive
@@ -1754,17 +1787,22 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
 
 -(void)movieStartRecording:(const char *)filename
 {
-  movie_start( filename );
+  /* NSSavePanel must have authorized the exact target, not a path to
+     which the movie writer will append another extension. */
+  if( !filename || strlen( filename ) < 4 ||
+      strcasecmp( filename + strlen( filename ) - 4, ".fmf" ) ) return;
+  [self performRecordingOperation:^{ return fuse_host_start_movie( filename ); }
+                         failure:"Could not start movie recording."];
 }
 
 -(void)movieTogglePause
 {
-  movie_pause();
+  [self performRecordingOperation:^{ return fuse_host_toggle_movie_pause(); } failure:NULL];
 }
 
 -(void)movieStop
 {
-  movie_stop();
+  [self performRecordingOperation:^{ return fuse_host_stop_movie(); } failure:NULL];
 }
 
 -(void) didaktik80Snap

@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import "../models/PokeFinderCommand.h"
+#import "../models/RecordingState.h"
 
 #include <assert.h>
 #include <math.h>
@@ -49,6 +50,13 @@ extern int fuse_host_add_custom_pok_trainer( size_t bank, size_t address, int va
 - (void)setMouseEnabled:(BOOL)enabled;
 - (void)pause;
 - (void)unpause;
+- (RecordingState)recordingState;
+- (void)movieStartRecording:(const char *)filename;
+- (void)movieTogglePause;
+- (void)movieStop;
+- (int)rzxStartRecording:(const char *)filename embedSnapshot:(int)flag;
+- (void)rzxInsertSnap;
+- (void)rzxStop;
 - (NSDictionary *)settingsSnapshot;
 - (NSData *)mappedMemorySnapshot;
 - (BOOL)transferBinary:(NSString *)path start:(NSUInteger)start length:(NSUInteger)length load:(BOOL)load;
@@ -710,6 +718,17 @@ check_panel( NSTimer *timer )
                                 (IMP)logging_error );
       EmulationSessionController *session = [EmulationSessionController instance];
       [session pause];
+      assert( [session recordingState] == RecordingReady );
+      [session movieStartRecording:"stopped.fmf"];
+      [session movieTogglePause];
+      assert( [session recordingState] == ( RecordingReady | RecordingMovieActive | RecordingMoviePaused ) );
+      [session movieStop];
+      assert( ![session rzxStartRecording:"stopped.rzx" embedSnapshot:1] );
+      assert( [session recordingState] == ( RecordingReady | RecordingRZXWriting ) );
+      [session rzxInsertSnap];
+      [session rzxStop];
+      assert( [session recordingState] == RecordingReady );
+      fprintf( stderr, "execution: movie and RZX while stopped passed\n" );
       logging_action( @"psg_start", @"missing/file.psg", NO );
       logging_action( @"profiler_start", nil, YES );
       logging_action( @"profiler_stop", @"missing/file.profile", YES );

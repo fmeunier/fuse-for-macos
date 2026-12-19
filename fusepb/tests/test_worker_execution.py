@@ -68,6 +68,10 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
       output = log.read()
       print(output, flush=True)
   if early_break:
+    if ('execution: movie and RZX while stopped passed' not in output or
+        not (home / 'stopped.fmf').read_bytes().startswith(b'FMF_V1') or
+        not (home / 'stopped.rzx').read_bytes().startswith(b'RZX!')):
+      raise RuntimeError('Invalid debugger-stop recording output')
     if 'execution: logging errors and retry while stopped passed' not in output or not (home / 'retry.profile').is_file():
       raise RuntimeError('Missing logging failure/retry coverage')
   elif not settings_failure:

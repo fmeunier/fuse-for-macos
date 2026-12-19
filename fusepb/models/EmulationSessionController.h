@@ -11,6 +11,7 @@
 
 #import "DisplayPresenting.h"
 #import "LoggingCommand.h"
+#import "RecordingState.h"
 #import "PokeFinderCommand.h"
 
 void cocoa_invalidate_disk_menus( void );
@@ -116,6 +117,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) keyboardToggleRecreatedZXSpectrum;
 -(void) keyboardToggleArrowsShifted;
 
+-(RecordingState) recordingState;
 -(void) rzxInsertSnap;
 -(void) rzxRollback;
 -(void) rzxStop;

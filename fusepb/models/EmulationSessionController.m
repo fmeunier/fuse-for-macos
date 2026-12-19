@@ -418,6 +418,10 @@ overlay_item_state( ui_statusbar_state state )
   [proxy_emulator keyboardToggleArrowsShifted];
 }
 
+-(RecordingState) recordingState
+{
+  return [self isStopping] ? 0 : [proxy_emulator recordingState];
+}
 -(void) rzxInsertSnap
 {
   [proxy_emulator rzxInsertSnap];

@@ -44,12 +44,17 @@ MIDDLE = r'''
 static int emit(libspectrum_error error, const char *format, ...) {
   va_list ap; va_start(ap, format); ui_libspectrum_error(error, format, ap); va_end(ap); return 0;
 }
-static int rzx_stop_recording(void) { if(fail_stop) return 1; rzx_recording = 0; stopped++; return 0; }
-static int rzx_stop_playback(int interrupt) {
-  assert(interrupt == 1);
+static int fuse_host_stop_rzx(void) {
+  if(!rzx_recording && !rzx_playback) return 0;
   if(fail_stop) return 1;
-  assert(recording && rzx_playback);
-  libspectrum_rzx_free(recording); recording = NULL; rzx_playback = 0; stopped++; return 0;
+  if(rzx_playback) {
+    assert(recording);
+    libspectrum_rzx_free(recording); recording = NULL; rzx_playback = 0;
+  } else {
+    rzx_recording = 0;
+  }
+  stopped++;
+  return 0;
 }
 static int machine_reset(int hard) {
   assert(!rzx_playback && !rzx_recording);

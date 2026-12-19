@@ -23,6 +23,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import "LoggingCommand.h"
+#import "RecordingState.h"
 #import "PokeFinderCommand.h"
 
 #include <libspectrum.h>
@@ -46,6 +47,7 @@ BOOL cocoa_capture_machine_error( const char *message );
   struct settings_info *launchSettings;
   BOOL audioWaiting;
   NSString *machineFailure;
+  RecordingState publishedRecordingState;
   NSMutableArray *hostDiagnostics;
   void (^receiveDiagnostics)(NSArray *);
   NSDictionary *exitPreferences;
@@ -142,6 +144,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) keyboardToggleArrowsShifted;
 
 -(int) rzxStartPlayback:(const char *)filename;
+-(RecordingState) recordingState;
 -(void) rzxInsertSnap;
 -(void) rzxRollback;
 -(int) rzxStartRecording:(const char *)filename embedSnapshot:(int)flag;

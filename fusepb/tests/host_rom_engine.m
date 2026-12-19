@@ -630,9 +630,110 @@ check_gamepads( Emulator *worker )
   fprintf( stderr, "worker gamepads: thresholds, aliases, BUSY, focus and remapping passed\n" );
 }
 
-@interface Emulator (DiskMenuProbe)
+@interface Emulator (MenuProbe)
 - (void)publishDiskMenusIfNeeded;
+- (void)publishRecordingStateIfNeeded;
 @end
+
+static void
+check_recording_menus( Emulator *worker, RecordingState expected )
+{
+  assert( [worker recordingState] == ( RecordingReady | expected ) );
+  [worker publishRecordingStateIfNeeded];
+  dispatch_sync( dispatch_get_main_queue(), ^{
+    id<NSMenuItemValidation> controller = (id)[FuseController singleton];
+    BOOL active = !!( expected & RecordingRZXActive );
+    BOOL editable = ( expected & RecordingRZXWriting ) && !( expected & RecordingCompetition );
+    BOOL movie = !!( expected & RecordingMovieActive );
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"" action:NULL keyEquivalent:@""];
+    for( NSNumber *tag in @[ @6, @7, @8, @9, @17, @18, @19, @170, @171, @172, @173 ] ) {
+      item.tag = tag.integerValue;
+      BOOL enabled = [controller validateMenuItem:item];
+      switch( item.tag ) {
+      case 6: case 7: case 8: assert( enabled == !active ); break;
+      case 9: assert( enabled == active ); break;
+      case 17: case 18: case 19: assert( enabled == editable ); break;
+      case 170: assert( enabled == !movie ); break;
+      case 171: assert( enabled == ( !movie && !active ) ); break;
+      case 172:
+        assert( [item.title isEqual:( expected & RecordingMoviePaused ) ? @"Resume" : @"Pause"] );
+        assert( enabled == movie ); break;
+      case 173: assert( enabled == movie ); break;
+      }
+    }
+  });
+}
+
+static void
+check_recording_commands( Emulator *worker )
+{
+  const char *path = "session.rzx";
+  check_recording_menus( worker, 0 );
+  [worker movieStartRecording:"missing/invalid.fmf"];
+  check_recording_menus( worker, 0 );
+  [worker movieStartRecording:"movie.fmf"];
+  check_recording_menus( worker, RecordingMovieActive );
+  [worker movieTogglePause];
+  check_recording_menus( worker, RecordingMovieActive | RecordingMoviePaused );
+  [worker movieStartRecording:"duplicate.fmf"];
+  assert( ![NSFileManager.defaultManager fileExistsAtPath:@"duplicate.fmf"] );
+  [worker movieTogglePause];
+  check_recording_menus( worker, RecordingMovieActive );
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  [worker movieTogglePause];
+  [worker movieStop];
+  check_recording_menus( worker, 0 );
+  NSData *movie = [NSData dataWithContentsOfFile:@"movie.fmf"];
+  assert( movie.length > 7 && !memcmp( movie.bytes, "FMF_V1", 6 ) );
+
+  assert( ![worker rzxStartRecording:path embedSnapshot:1] );
+  check_recording_menus( worker, RecordingRZXWriting );
+  assert( [worker rzxStartRecording:"duplicate.rzx" embedSnapshot:1] );
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  [worker rzxInsertSnap];
+  size_t *points = NULL, count = 0;
+  assert( fuse_host_copy_rzx_rollback_points( &points, &count ) == FUSE_HOST_OPERATION_OK );
+  assert( count >= 2 );
+  libspectrum_free( points );
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  [worker rzxStop];
+  check_recording_menus( worker, 0 );
+  assert( ![worker rzxFinaliseRecording:path] );
+  fuse_open_request request;
+  assert( fuse_host_play_rzx( path, &request ) == FUSE_HOST_OPERATION_OK );
+  check_recording_menus( worker, RecordingRZXPlayback );
+  for( int i = 0; i < 10 && rzx_playback; i++ ) assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  check_recording_menus( worker, 0 );
+
+  assert( fuse_host_play_rzx( path, &request ) == FUSE_HOST_OPERATION_OK );
+  check_recording_menus( worker, RecordingRZXPlayback );
+  [worker pause];
+  [worker reset];
+  check_recording_menus( worker, 0 );
+  [worker unpause];
+
+  int competition = settings_current.competition_mode;
+  settings_current.competition_mode = 1;
+  assert( ![worker rzxStartRecording:"missing/competition.rzx" embedSnapshot:1] );
+  check_recording_menus( worker, RecordingRZXWriting | RecordingCompetition );
+  /* Pause before the next frame: the speed guard can independently end a
+     competition recording on a fast test host. */
+  NSUInteger first = inbox.count;
+  [worker pause];
+  assert( !rzx_recording && inbox.count > first );
+  assert( [inbox[first][@"message"] containsString:@"Stopping competition mode"] );
+  assert( [inbox.lastObject[@"message"] containsString:@"competition.rzx"] );
+  NSUInteger after = inbox.count;
+  [worker pause];
+  assert( inbox.count == after );
+  check_recording_menus( worker, 0 );
+  [worker unpause];
+  assert( fuse_run_frame() == FUSE_RUN_PAUSED );
+  [worker unpause];
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  settings_current.competition_mode = competition;
+  fprintf( stderr, "host-recording: movie, RZX, automatic end and competition pause passed\n" );
+}
 
 static void
 check_disk_menus( Emulator *worker )
@@ -1206,6 +1307,7 @@ probe_host_rom_init( int argc, char **argv )
     }
     if( !strcmp( mode, "diagnostics" ) ) {
       check_profile_write_failure();
+      check_recording_commands( [Emulator instance] );
       /* Leave the last real runtime diagnostic for the shutdown drain. */
       fuse_open_request request;
       assert( fuse_host_open_file( "missing-probe.tap", &request ) == FUSE_HOST_OPERATION_MEDIA_ERROR );
