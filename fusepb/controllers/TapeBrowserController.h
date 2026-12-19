@@ -33,6 +33,8 @@
   IBOutlet NSArrayController *infoController;
   
   BOOL initialising;
+  unsigned long generation;
+  NSInteger currentBlock;
 }
 
 + (TapeBrowserController *)singleton;
@@ -40,12 +42,7 @@
 - (IBAction)apply:(id)sender;
 - (void)showWindow:(id)sender;
 
-- (void)clearContents;
-- (void)addObjectToTapeContents:(NSDictionary*)info;
-- (void)addObjectToInfoContents:(NSDictionary*)info;
-- (void)setTapeIndex:(NSNumber*)index;
-- (void)setInitialising:(NSNumber*)value;
-- (void)setDocumentEditedValue:(NSNumber*)value;
+- (void)applySnapshot:(NSDictionary *)snapshot;
 
 - (void)tableViewSelectionDidChange:(NSNotification *)aNotification;
 

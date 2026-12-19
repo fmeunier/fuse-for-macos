@@ -52,9 +52,11 @@ static char *cocoaui_savepanel_get_filename(NSString *title, NSArray *types) {
 + (instancetype)instance;
 - (void)pause;
 - (void)unpause;
+- (int)tapeWrite:(const char *)filename;
 @end
 @implementation EmulationSessionController
 + (instancetype)instance { static id instance; if(!instance) instance = [self new]; return instance; }
+- (int)tapeWrite:(const char *)filename { assert(pause_count); return tape_write(filename); }
 - (void)pause { pause_count++; }
 - (void)unpause { assert(pause_count > 0); pause_count--; }
 @end
@@ -64,6 +66,7 @@ static char *cocoaui_savepanel_get_filename(NSString *title, NSArray *types) {
 - (void)addRecentSnapshotWithString:(NSString *)file;
 @end
 #define proxy_session self
+static BOOL tapeDirty;
 static void fuse_emulation_pause(void) { pause_count++; }
 static void fuse_emulation_unpause(void) { pause_count--; }
 @implementation TestController
@@ -105,6 +108,8 @@ int main(void) {
     assert([c tapeWrite] && [c->recents count] == 2);
     fail_write = 0; assert(![c tapeWrite] && [c->recents count] == 3);
     selected = NULL; assert([c tapeWrite]); assert(pause_count == 0);
+    selected = "nested.tzx"; assert(![c nestedTapeWrite] && tapeDirty && c->recents.count == 4);
+    selected = NULL; assert([c nestedTapeWrite] && pause_count == 0);
     free(microdrive[0].filename); [c->recents release]; [c release];
   }
   puts("menu-saves: passed (Microdrive and tape, AddressSanitizer)");
@@ -119,6 +124,7 @@ def main():
   # Verify both menu callers consume a returned error, and both bridge layers
   # preserve it rather than silently converting back to void.
   for signature, selector in [('- (IBAction)save_as:', 'snapshotWrite:'),
+                              ('- (IBAction)open_screen:', 'screenshotScrRead:'),
                               ('- (IBAction)save_screen:', 'screenshotScrWrite:')]:
     body = function(controller, signature)
     assert 'if( ![[EmulationSessionController instance] ' + selector in body
@@ -126,7 +132,7 @@ def main():
   for name in ('Emulator', 'EmulationSessionController'):
     source = (ROOT / 'fusepb/models' / (name + '.m')).read_text()
     header = (ROOT / 'fusepb/models' / (name + '.h')).read_text()
-    for selector in ('snapshotWrite:', 'screenshotScrWrite:'):
+    for selector in ('snapshotWrite:', 'screenshotScrRead:', 'screenshotScrWrite:', 'tapeWrite:'):
       assert '-(int) ' + selector in header
       assert 'return ' in function(source, '-(int) ' + selector)
   assert 'free( filename );' in function(controller, '- (void)openRecent:')
@@ -144,9 +150,10 @@ def main():
       checks.append(f'    assert(get_microdrive_no({tag}) == {slot});')
   routing = function(controller, 'static int\nget_microdrive_no(')
   worker = (ROOT / 'fusepb/models/Emulator.m').read_text()
+  nested = function(worker, '-(int) tapeWrite\n').replace('-(int) tapeWrite', '-(int) nestedTapeWrite')
   harness = (PREFIX + routing + '\n' + function(core, 'int\nif1_mdr_write(') + MIDDLE +
              function(controller, '-(int) tapeWrite\n') + '\n' +
-             function(worker, '-(int) if1MdrWrite:') +
+             nested + '\n' + function(worker, '-(int) if1MdrWrite:') +
              SUFFIX.replace('    /* CHECK_ROUTING */', '\n'.join(checks)))
   with tempfile.TemporaryDirectory(prefix='fuse-menu-saves-') as directory:
     path = pathlib.Path(directory) / 'test.m'

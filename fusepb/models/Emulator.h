@@ -93,14 +93,16 @@ BOOL cocoa_capture_machine_error( const char *message );
 
 -(void) openFile:(const char *)filename;
 -(void) snapOpen:(const char *)filename;
--(void) tapeOpen:(const char *)filename;
--(void) tapeWrite:(const char *)filename;
+-(int) tapeOpen:(const char *)filename;
+-(int) tapeWrite:(const char *)filename;
 -(void) tapeTogglePlay;
 -(void) tapeToggleRecord;
 -(void) tapeRewind;
 -(void) tapeClear;
 -(int) tapeClose;
--(void) tapeWindowInitialise;
+-(void) setTapeBrowserVisible:(BOOL)visible;
+-(BOOL) selectTapeBlock:(int)row generation:(unsigned long)generation;
+-(bycopy NSDictionary *) tapeSnapshot;
 -(void) cocoaBreak;
 -(void) submitDebuggerCommand:(NSString *)command generation:(unsigned long long)generation
                           top:(unsigned short)top;
@@ -134,9 +136,9 @@ BOOL cocoa_capture_machine_error( const char *message );
 
 -(int) snapshotWrite:(const char *)filename;
 
--(void) screenshotScrRead:(const char *)filename;
+-(int) screenshotScrRead:(const char *)filename;
 -(int) screenshotScrWrite:(const char *)filename;
--(void) screenshotWrite:(const char *)filename;
+-(bycopy NSDictionary *) screenshotPixels;
 
 -(bycopy NSNumber *) performLoggingCommand:(LoggingCommand)command path:(bycopy NSString *)path;
 

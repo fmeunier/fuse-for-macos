@@ -70,6 +70,14 @@ extern int fuse_host_add_custom_pok_trainer( size_t bank, size_t address, int va
 - (NSDictionary *)pokeFinder:(PokeFinderCommand)command value:(NSInteger)value;
 - (BOOL)watchPokeBank:(NSInteger)bank offset:(NSInteger)offset;
 - (NSDictionary *)machineSnapshot;
+- (int)tapeOpen:(const char *)path;
+- (void)tapeRewind;
+- (int)tapeWrite:(const char *)path;
+- (void)tapeClear;
+- (int)snapshotWrite:(const char *)path;
+- (int)screenshotScrWrite:(const char *)path;
+- (int)screenshotScrRead:(const char *)path;
+- (void)screenshotWrite:(const char *)path;
 @end
 @interface DebuggerController : NSWindowController
 + (instancetype)singleton;
@@ -493,6 +501,67 @@ logging_error( NSAlert *alert, SEL selector )
   return NSAlertFirstButtonReturn;
 }
 
+static void
+check_browser_and_exports( void )
+{
+  static NSWindowController *browser;
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  if( phase == 1 ) {
+    const unsigned char tzx[] = {
+      'Z','X','T','a','p','e','!',0x1a,1,20,
+      0x32,23,0,4, 0,4,'T','e','s','t', 2,3,'A','\n','B',
+      6,6,'&','e','u','r','o',';', 255,1,0x80,
+      0x10,0xe8,3,3,0,0xff,0x42,0xbd, 0x10,0xe8,3,3,0,0xff,0x43,0xbc
+    };
+    assert( [[NSData dataWithBytes:tzx length:sizeof(tzx)] writeToFile:@"browser.tzx" atomically:YES] );
+    assert( ![session tapeOpen:"browser.tzx"] );
+    browser = [[NSClassFromString( @"TapeBrowserController" ) alloc] init];
+    [browser showWindow:nil];
+    assert( ![session tapeWrite:"browser-copy.tzx"] );
+    assert( ![session snapshotWrite:"browser.szx"] );
+    assert( ![session screenshotScrWrite:"capture.scr"] );
+    assert( ![session screenshotScrRead:"capture.scr"] );
+    /* MLT import on a 48K raises a real modal. Verify its diagnostic in
+       host_rom_engine before AppKit delivery instead. */
+    assert( ![session screenshotScrWrite:"capture.mlt"] );
+    NSBitmapImageRep *png = nil;
+    for( NSString *ext in @[ @"png", @"tiff", @"bmp", @"jpg", @"gif" ] ) {
+      NSString *path = [@"export" stringByAppendingPathExtension:ext];
+      [session screenshotWrite:path.fileSystemRepresentation];
+      NSBitmapImageRep *image = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:path]];
+      assert( image.pixelsWide == 320 && image.pixelsHigh == 240 );
+      if( [ext isEqual:@"png"] ) png = image;
+      if( [ext isEqual:@"tiff"] ) {
+        for( NSInteger y = 0; y < 240; y++ ) {
+          for( NSInteger x = 0; x < 320; x++ ) {
+            NSUInteger a[4], b[4];
+            [png getPixel:a atX:x y:y];
+            [image getPixel:b atX:x y:y];
+            assert( !memcmp( a, b, 3 * sizeof(*a) ) );
+          }
+        }
+      }
+    }
+  } else {
+    NSTableView *table = [browser valueForKey:@"tapeBrowser"];
+    NSArray *archive = [browser valueForKeyPath:@"infoController.arrangedObjects"];
+    assert( table.numberOfRows == 3 && archive.count == 4 );
+    assert( [archive[0][@"data"] isEqual:@"Test"] && [archive[1][@"data"] isEqual:@"A, B"] );
+    assert( [archive[2][@"data"] isEqual:@"€"] && [archive[3][@"data"] isEqual:@"€"] );
+    if( phase == 2 ) {
+      [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+    } else {
+      assert( [[browser valueForKey:@"currentBlock"] integerValue] == 2 );
+      [session tapeRewind];
+      [browser close];
+      [session tapeClear];
+      fprintf( stderr, "execution: browser selection, archive, tape, snapshot and screen exports passed\n" );
+    }
+  }
+  [session unpause];
+}
+
 static BOOL
 observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
 {
@@ -548,6 +617,7 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
     assert( [model[@"id"] isEqual:( phase == 2 ? @"48_ntsc" : @"48" )] );
     check_catalogue( model, hz );
     check_video_policy();
+    check_browser_and_exports();
     if( phase == 1 ) {
       heldMachine = model;
       heldCatalogue = [Machine allMachines];

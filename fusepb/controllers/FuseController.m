@@ -766,13 +766,10 @@ save_as_exit:
 
   if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
 
-  [[EmulationSessionController instance] screenshotScrRead:filename];
-
-  [self addRecentSnapshot:filename];
+  if( ![[EmulationSessionController instance] screenshotScrRead:filename] )
+    [self addRecentSnapshot:filename];
 
   free( filename );
-
-  display_refresh_all();
 
   [[EmulationSessionController instance] unpause];
 }
@@ -892,9 +889,8 @@ save_as_exit:
 
   if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
 
-  [[EmulationSessionController instance] tapeOpen:filename];
-
-  [self addRecentSnapshot:filename];
+  if( ![[EmulationSessionController instance] tapeOpen:filename] )
+    [self addRecentSnapshot:filename];
 
   free( filename );
 
@@ -1681,9 +1677,7 @@ save_as_exit:
 
   if( !filename ) { [[EmulationSessionController instance] unpause]; return 1; }
 
-  /* We will be calling this from the main thread while the emulator is
-     paused */
-  error = tape_write( filename );
+  error = [[EmulationSessionController instance] tapeWrite:filename];
 
   if( !error ) [self addRecentSnapshotWithString:@(filename)];
 

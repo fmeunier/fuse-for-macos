@@ -25,6 +25,7 @@
 #include <stdatomic.h>
 
 #import "CAMachines.h"
+#import "TapeBrowserController.h"
 #import "EmulationSessionController.h"
 #import "Emulator.h"
 #import "DebuggerController.h"
@@ -556,6 +557,7 @@ publish_machine_catalogue( void )
       if( pendingInput.count ) [self drainInput];
       [self publishMouseEnabledIfNeeded];
       [self publishDiskMenusIfNeeded];
+      [self publishTapeIfNeeded];
       [self publishRecordingStateIfNeeded];
       [self publishMachineControlsIfNeeded];
       [self serviceWorkerTurn];
@@ -767,30 +769,116 @@ publish_machine_catalogue( void )
   display_refresh_all();
 }
 
--(void) tapeOpen:(const char *)filename
+-(int) tapeOpen:(const char *)filename
 {
-  tape_open( filename, 0 );
+  return ![self canPerformPausedOperation] || tape_open( filename, 0 );
 }
 
--(void) tapeWrite:(const char *)filename;
+/* Core notifications can run inside a host operation. Only mark the
+   worker's browser data dirty here; read it between turns. */
+static unsigned long tapeGeneration = 1;
+static BOOL tapeDirty, tapeBrowserRequested;
+
+int
+ui_tape_browser_update( ui_tape_browser_update_type change, libspectrum_tape_block *block )
 {
-  tape_write( filename );
+  if( change == UI_TAPE_BROWSER_NEW_TAPE || change == UI_TAPE_BROWSER_NEW_BLOCK )
+    tapeGeneration++;
+  tapeDirty = YES;
+  return 0;
+}
+
+/* The released host rows do not expose Archive Info IDs or raw text.
+   Preserve Fredrick Meunier's Cocoa labels, CP1252 and WoS price handling. */
+static void
+copy_archive_entries( libspectrum_tape_block *block, void *context )
+{
+  if( libspectrum_tape_block_type( block ) != LIBSPECTRUM_TAPE_BLOCK_ARCHIVE_INFO ) return;
+  NSArray *labels = @[ @"Title", @"Publishers", @"Authors", @"Year", @"Languages",
+                       @"Category", @"Price", @"Loader", @"Origin" ];
+  NSMutableArray *entries = context;
+  for( size_t i = 0; i < libspectrum_tape_block_count( block ); i++ ) {
+    int code = libspectrum_tape_block_ids( block, i );
+    const char *raw = libspectrum_tape_block_texts( block, i );
+    /* libspectrum 1.9 converts TZX CP1252 to UTF-8 on input. */
+    NSString *text = [NSString stringWithUTF8String:raw ?: ""];
+    if( !text ) text = [NSString stringWithCString:raw encoding:NSWindowsCP1252StringEncoding];
+    if( !text ) text = [NSString stringWithCString:raw encoding:NSISOLatin1StringEncoding];
+    NSString *label = code == 255 ? @"Comment" : code < 9 ? labels[code] : @"Unknown";
+    if( code == 1 || code == 2 || code == 4 )
+      text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@", "];
+    if( code == 6 ) text = [text stringByReplacingOccurrencesOfString:@"&euro;" withString:@"€"
+      options:NSCaseInsensitiveSearch range:NSMakeRange( 0, text.length )];
+    [entries addObject:@{ @"type": label, @"data": code == 3 ? (id)@(text.intValue) : text,
+                          @"id": @(code) }];
+  }
+}
+
+-(bycopy NSDictionary *) tapeSnapshot
+{
+  fuse_tape_info *info = NULL;
+  if( fuse_host_copy_tape_info( &info ) != FUSE_HOST_OPERATION_OK ) return nil;
+  NSMutableArray *rows = [NSMutableArray arrayWithCapacity:info->block_count];
+  for( size_t i = 0; i < info->block_count; i++ ) {
+    fuse_tape_block_info *block = &info->blocks[i];
+    NSString *details = [NSString stringWithUTF8String:block->details ?: ""];
+    [rows addObject:@{ @"type": @(block->description ?: ""), @"data": details ?: @"" }];
+  }
+  NSMutableArray *archive = [NSMutableArray array];
+  tape_foreach( copy_archive_entries, archive );
+  NSDictionary *snapshot = @{ @"rows": [NSArray arrayWithArray:rows], @"archive": [NSArray arrayWithArray:archive],
+    @"generation": @(tapeGeneration), @"current": @(info->current_block), @"modified": @(info->modified),
+    @"playing": @(info->playing), @"recording": @(info->recording) };
+  fuse_tape_info_free( info );
+  return snapshot;
+}
+
+-(void) publishTapeIfNeeded
+{
+  if( !tapeBrowserRequested || !tapeDirty || decisionPending || machineFailure ||
+      fuse_engine_check_operation() != FUSE_HOST_OPERATION_OK ) return;
+  tapeDirty = NO;
+  NSDictionary *snapshot = [self tapeSnapshot];
+  if( !snapshot ) return;
+  dispatch_async( dispatch_get_main_queue(), ^{
+    [[TapeBrowserController singleton] applySnapshot:snapshot];
+  });
+}
+
+-(BOOL) selectTapeBlock:(int)row generation:(unsigned long)generation
+{
+  tapeDirty = YES;
+  return generation == tapeGeneration && !decisionPending && !machineFailure &&
+         fuse_host_select_tape_block( row ) == FUSE_HOST_OPERATION_OK;
+}
+
+-(int) tapeWrite:(const char *)filename
+{
+  if( ![self canPerformPausedOperation] ) return 1;
+  tapeDirty = YES;
+  return fuse_host_save_tape_file( filename ) != FUSE_HOST_OPERATION_OK;
 }
 
 -(void) tapeTogglePlay
 {
-  tape_toggle_play( 0 );
+  fuse_host_toggle_tape_play();
 }
 
 -(void) tapeToggleRecord
 {
-  if( tape_recording ) tape_record_stop();
-  else tape_record_start();
+  fuse_tape_info *info = NULL;
+  if( fuse_host_copy_tape_info( &info ) != FUSE_HOST_OPERATION_OK ) return;
+  if( info->recording ) fuse_host_stop_tape_recording();
+  else if( settings_current.tape_traps )
+    ui_error( UI_ERROR_WARNING, "Disable tape traps before starting tape recording." );
+  else fuse_host_start_tape_recording();
+  fuse_tape_info_free( info );
+  tapeDirty = YES;
 }
 
 -(void) tapeRewind
 {
-  tape_select_block( 0 );
+  fuse_host_rewind_tape();
 }
 
 -(void) tapeClear
@@ -803,9 +891,10 @@ publish_machine_catalogue( void )
   return ui_tape_close();
 }
 
--(void) tapeWindowInitialise
+-(void) setTapeBrowserVisible:(BOOL)visible
 {
-  ui_tape_browser_update( UI_TAPE_BROWSER_NEW_TAPE, NULL );
+  tapeBrowserRequested = visible;
+  if( visible ) tapeDirty = YES;
 }
 
 -(void) cocoaBreak
@@ -1271,7 +1360,7 @@ apply_adapter_edits( NSDictionary *edits )
 
 -(int) snapshotWrite:(const char *)filename
 {
-  return snapshot_write( filename );
+  return ![self canPerformPausedOperation] || fuse_host_save_snapshot_file( filename ) != FUSE_HOST_OPERATION_OK;
 }
 
 /* Identify the screenshot file type for filename, defaulting to .scr format.
@@ -1292,35 +1381,33 @@ apply_adapter_edits( NSDictionary *edits )
   return YES;
 }
 
--(void) screenshotScrRead:(const char *)filename
+-(int) screenshotScrRead:(const char *)filename
 {
   libspectrum_id_t type;
-
-  if( ![self screenshotTypeForFilename:filename type:&type] ) return;
-
-  if( type == LIBSPECTRUM_ID_SCREEN_SCR ) {
-    screenshot_scr_read( filename );
-  } else {
-    screenshot_mlt_read( filename );
-  }
+  if( ![self canPerformPausedOperation] || ![self screenshotTypeForFilename:filename type:&type] ) return 1;
+  fuse_screenshot_format format = type == LIBSPECTRUM_ID_SCREEN_SCR ? FUSE_SCREENSHOT_SCR : FUSE_SCREENSHOT_MLT;
+  if( fuse_host_load_screenshot( format, filename ) != FUSE_HOST_OPERATION_OK ) return 1;
+  display_refresh_all();
+  return 0;
 }
 
 -(int) screenshotScrWrite:(const char *)filename
 {
   libspectrum_id_t type;
 
-  if( ![self screenshotTypeForFilename:filename type:&type] ) return 1;
-
-  if( type == LIBSPECTRUM_ID_SCREEN_SCR ) {
-    return screenshot_scr_write( filename );
-  } else {
-    return screenshot_mlt_write( filename );
-  }
+  if( ![self canPerformPausedOperation] || ![self screenshotTypeForFilename:filename type:&type] ) return 1;
+  fuse_screenshot_format format = type == LIBSPECTRUM_ID_SCREEN_SCR ? FUSE_SCREENSHOT_SCR : FUSE_SCREENSHOT_MLT;
+  return fuse_host_save_screenshot( format, filename, NULL ) != FUSE_HOST_OPERATION_OK;
 }
 
--(void) screenshotWrite:(const char *)filename
+-(bycopy NSDictionary *) screenshotPixels
 {
-  screenshot_write( filename );
+  if( ![self canPerformPausedOperation] || !machine_current ) return nil;
+  NSUInteger width = machine_current->timex ? DISPLAY_SCREEN_WIDTH : DISPLAY_SCREEN_WIDTH / 2;
+  NSUInteger height = machine_current->timex ? DISPLAY_SCREEN_HEIGHT * 2 : DISPLAY_SCREEN_HEIGHT;
+  NSMutableData *rgb = [NSMutableData dataWithLength:width * height * 3];
+  if( get_rgb24_data( rgb.mutableBytes, width * 3, height, width, 0, 0 ) ) return nil;
+  return @{ @"width": @(width), @"height": @(height), @"rgb": [NSData dataWithData:rgb] };
 }
 
 -(bycopy NSNumber *) performLoggingCommand:(LoggingCommand)command path:(bycopy NSString *)path
@@ -1975,7 +2062,15 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
 
 -(int) tapeWrite
 {
-  return [proxy_session tapeWrite];
+  /* Nested legacy save-on-eject: only the chooser crosses to AppKit. */
+  fuse_emulation_pause();
+  NSString *path = [proxy_session chooseDiskPath:@"Write Tape As" types:@[ @"tzx", @"tap", @"pzx", @"csw" ]];
+  fuse_emulation_unpause();
+  if( !path ) return 1;
+  int error = tape_write( path.fileSystemRepresentation );
+  if( !error ) [proxy_session diskSaved:path];
+  tapeDirty = YES;
+  return error;
 }
 
 -(int) diskWrite:(int)which saveAs:(bool)saveas

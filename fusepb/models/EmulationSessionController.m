@@ -228,13 +228,13 @@ overlay_item_state( ui_statusbar_state state )
 {
   [proxy_emulator snapOpen:filename];
 }
--(void) tapeOpen:(const char *)filename
+-(int) tapeOpen:(const char *)filename
 {
-  [proxy_emulator tapeOpen:filename];
+  return [self isStopping] || [proxy_emulator tapeOpen:filename];
 }
--(void) tapeWrite:(const char *)filename
+-(int) tapeWrite:(const char *)filename
 {
-  [proxy_emulator tapeWrite:filename];
+  return [self isStopping] || [proxy_emulator tapeWrite:filename];
 }
 -(void) tapeTogglePlay
 {
@@ -252,9 +252,13 @@ overlay_item_state( ui_statusbar_state state )
 {
   [proxy_emulator tapeClear];
 }
--(void) tapeWindowInitialise
+-(void) setTapeBrowserVisible:(BOOL)visible
 {
-  [proxy_emulator tapeWindowInitialise];
+  if( ![self isStopping] ) [proxy_emulator setTapeBrowserVisible:visible];
+}
+-(void) selectTapeBlock:(int)row generation:(unsigned long)generation
+{
+  if( ![self isStopping] ) [proxy_emulator selectTapeBlock:row generation:generation];
 }
 -(void) cocoaBreak
 {
@@ -384,19 +388,44 @@ overlay_item_state( ui_statusbar_state state )
 
 -(int) snapshotWrite:(const char *)filename
 {
-  return [proxy_emulator snapshotWrite:filename];
+  return [self isStopping] || [proxy_emulator snapshotWrite:filename];
 }
--(void) screenshotScrRead:(const char *)filename
+-(int) screenshotScrRead:(const char *)filename
 {
-  [proxy_emulator screenshotScrRead:filename];
+  return [self isStopping] || [proxy_emulator screenshotScrRead:filename];
 }
 -(int) screenshotScrWrite:(const char *)filename
 {
-  return [proxy_emulator screenshotScrWrite:filename];
+  return [self isStopping] || [proxy_emulator screenshotScrWrite:filename];
 }
 -(void) screenshotWrite:(const char *)filename
 {
-  [proxy_emulator screenshotWrite:filename];
+  if( [self isStopping] ) return;
+  NSDictionary *pixels = [proxy_emulator screenshotPixels];
+  NSInteger width = [pixels[@"width"] integerValue], height = [pixels[@"height"] integerValue];
+  NSData *rgb = pixels[@"rgb"];
+  if( !width || !height || rgb.length != (NSUInteger)( width * height * 3 ) ) return;
+  NSString *path = @(filename);
+  NSDictionary *formats = @{ @"png": @(NSBitmapImageFileTypePNG), @"gif": @(NSBitmapImageFileTypeGIF),
+    @"jpg": @(NSBitmapImageFileTypeJPEG), @"bmp": @(NSBitmapImageFileTypeBMP),
+    @"tiff": @(NSBitmapImageFileTypeTIFF) };
+  NSNumber *format = formats[path.pathExtension.lowercaseString];
+  if( !format ) return;
+  NSBitmapImageRep *bits = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+    pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:3 hasAlpha:NO
+    isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:width * 3 bitsPerPixel:24];
+  if( bits ) memcpy( bits.bitmapData, rgb.bytes, rgb.length );
+  NSData *data = [bits representationUsingType:format.unsignedIntegerValue properties:@{}];
+  [bits release];
+  NSError *error = nil;
+  if( ![data writeToFile:path options:NSDataWritingAtomic error:&error] ) {
+    if( error ) [NSApp presentError:error];
+    else {
+      NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+      alert.messageText = @"Could not encode the screenshot.";
+      [alert runModal];
+    }
+  }
 }
 -(NSNumber *) performLoggingCommand:(LoggingCommand)command path:(NSString *)path
 {
@@ -806,10 +835,6 @@ overlay_item_state( ui_statusbar_state state )
   return [[FuseController singleton] confirm:message];
 }
 
--(int) tapeWrite
-{
-  return [[FuseController singleton] tapeWrite];
-}
 
 
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type
