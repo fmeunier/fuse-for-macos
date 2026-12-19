@@ -127,6 +127,8 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) diskEject:(int)drive;
 -(void) diskSave:(int)drive saveAs:(bool)saveas;
 -(bycopy NSDictionary *) diskSnapshot:(int)slot;
+-(bycopy NSArray *) storageTargets;
+-(BOOL) changeStorage:(bycopy NSDictionary *)target path:(bycopy NSString *)path eject:(BOOL)eject;
 -(void) diskFlip:(int)drive side:(int)flip;
 -(void) diskWriteProtect:(int)which protect:(int)write;
 
@@ -158,10 +160,10 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) if1MdrWriteProtect:(int)w inDrive:(int)drive;
 
 -(int) if2Insert:(const char *)filename;
--(void) if2Eject;
+-(int) if2Eject;
 
 -(int) dckInsert:(const char *)filename;
--(void) dckEject;
+-(int) dckEject;
 
 
 -(int) simpleideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit;

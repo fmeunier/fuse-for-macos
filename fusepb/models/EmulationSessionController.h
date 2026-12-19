@@ -92,6 +92,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(BOOL) setTrainer:(NSUInteger)index generation:(uint64_t)generation enabled:(BOOL)enabled value:(int)value;
 -(NSDictionary *) machineSnapshot;
 -(NSDictionary *) diskSnapshot:(int)slot;
+-(BOOL) changeStorage:(NSDictionary *)target path:(NSString *)path eject:(BOOL)eject;
 -(NSDictionary *) settingsSnapshot;
 -(NSDictionary *) submitSettings:(NSDictionary *)edits;
 -(NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve;
@@ -185,7 +186,6 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(ui_confirm_save_t) confirmSave:(NSString *)message;
 -(int) confirm:(NSString *)message;
 -(int) tapeWrite;
--(int) if1MdrWrite:(int)which saveAs:(bool)saveas;
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)inputs;
 -(void) debuggerActivate;
 

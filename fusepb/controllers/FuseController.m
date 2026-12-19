@@ -77,15 +77,7 @@ static int if2Eject = 0;
 static BOOL diskLoadedA, diskLoadedB;
 static RecordingState recordingState;
 static BOOL psgActive;
-static int ideDivideEjectMaster = 0;
-static int ideDivideEjectSlave = 0;
-static int ideSimple8BitEjectMaster = 0;
-static int ideSimple8BitEjectSlave = 0;
-static int ideZxataspEjectMaster = 0;
-static int ideZxataspEjectSlave = 0;
-static int ideZxcfEject = 0;
-static int ideDivmmcEject = 0;
-static int ideZxmmcEject = 0;
+
 static int if1M1Eject = 0;
 static int if1M2Eject = 0;
 static int if1M3Eject = 0;
@@ -147,18 +139,9 @@ sparkle_updater_configured()
 #define QZ_PERIOD 0x2F
 
 static int
-get_microdrive_no( int tag ) {
-  switch( tag ) {
-  case 30:  case 31:  case 32:  case 33:  case 34:  return 0; break;
-  case 80:  case 81:  case 82:  case 83:  case 84:  return 1; break;
-  case 90:  case 91:  case 92:  case 93:  case 94:  return 2; break;
-  case 100: case 101: case 102: case 103: case 104: return 3; break;
-  case 110: case 111: case 112: case 113: case 114: return 4; break;
-  case 120: case 121: case 122: case 123: case 124: return 5; break;
-  case 130: case 131: case 132: case 133: case 134: return 6; break;
-  case 140: case 141: case 142: case 143: case 144: return 7; break;
-  }
-
+get_microdrive_no( NSInteger tag ) {
+  /* Tags end in 0 through 5, including Write Protect (35 and 85). */
+  if( tag >= 80 && tag <= 145 ) return (int)( tag / 10 ) - 7;
   return 0;
 }
 
@@ -468,80 +451,35 @@ error:
   [[EmulationSessionController instance] unpause];
 }
 
+- (void)changeStorageAtSlot:(NSUInteger)slot insert:(BOOL)insert eject:(BOOL)eject
+{
+  if( slot >= storageTargets.count ) return;
+  NSDictionary *target = [storageTargets[slot] retain];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  char *filename = insert ? cocoaui_openpanel_get_filename( @"Insert hard disk file", ideFileTypes ) : NULL;
+  NSString *path = filename ? [[NSFileManager defaultManager]
+    stringWithFileSystemRepresentation:filename length:strlen( filename )] : nil;
+  if( ( !insert || path ) && [session changeStorage:target path:path eject:eject] && filename )
+    [self addRecentSnapshot:filename];
+  free( filename );
+  [target release];
+  [session unpause];
+}
+
 - (IBAction)ide_insert:(id)sender
 {
-  int error=0;
-  char *filename = NULL;
-  libspectrum_ide_unit unit;
-
-  [[EmulationSessionController instance] pause];
-
-  filename = cocoaui_openpanel_get_filename( @"Insert hard disk file", ideFileTypes );
-
-  if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
-
-  unit = [sender tag] == 41 ? LIBSPECTRUM_IDE_MASTER : LIBSPECTRUM_IDE_SLAVE;
-
-  if( settings_current.divide_enabled ) {
-    error = [[EmulationSessionController instance] divideInsert:filename inUnit:unit];
-  } else if( settings_current.simpleide_active ) {
-    error = [[EmulationSessionController instance] simpleideInsert:filename inUnit:unit];
-  } else if( settings_current.zxatasp_active ) {
-    error = [[EmulationSessionController instance] zxataspInsert:filename inUnit:unit];
-  } else if( settings_current.zxcf_active ) {
-    error = [[EmulationSessionController instance] zxcfInsert:filename];
-  } else if( settings_current.divmmc_enabled ) {
-    error = [[EmulationSessionController instance] divmmcInsert:filename];
-  } else if( settings_current.zxmmc_enabled ) {
-    error = [[EmulationSessionController instance] zxmmcInsert:filename];
-  }
-
-  if(error) goto error;
-
-  [self addRecentSnapshot:filename];
-
-error:
-  free( filename );
-
-  [[EmulationSessionController instance] unpause];
+  [self changeStorageAtSlot:[sender tag] - 41 insert:YES eject:NO];
 }
 
 - (IBAction)ide_commit:(id)sender
 {
-  libspectrum_ide_unit unit;
-
-  [[EmulationSessionController instance] pause];
-
-  unit = [sender tag] == 51 ? LIBSPECTRUM_IDE_MASTER : LIBSPECTRUM_IDE_SLAVE;
-
-  if( settings_current.divide_enabled ) {
-    [[EmulationSessionController instance] divideCommit:unit];
-  } else if( settings_current.simpleide_active ) {
-    [[EmulationSessionController instance] simpleideCommit:unit];
-  } else if( settings_current.zxatasp_active ) {
-    [[EmulationSessionController instance] zxataspCommit:unit];
-  } else if( settings_current.zxcf_active ) {
-    [[EmulationSessionController instance] zxcfCommit];
-  }
-
-  [[EmulationSessionController instance] unpause];
+  [self changeStorageAtSlot:[sender tag] - 51 insert:NO eject:NO];
 }
 
 - (IBAction)ide_eject:(id)sender
 {
-  libspectrum_ide_unit unit;
-
-  unit = [sender tag] == 61 ? LIBSPECTRUM_IDE_MASTER : LIBSPECTRUM_IDE_SLAVE;
-
-  if( settings_current.divide_enabled ) {
-    [[EmulationSessionController instance] divideEject:unit];
-  } else if( settings_current.simpleide_active ) {
-    [[EmulationSessionController instance] simpleideEject:unit];
-  } else if( settings_current.zxatasp_active ) {
-    [[EmulationSessionController instance] zxataspEject:unit];
-  } else if( settings_current.zxcf_active ) {
-    [[EmulationSessionController instance] zxcfEject];
-  }
+  [self changeStorageAtSlot:[sender tag] - 61 insert:NO eject:YES];
 }
 
 - (IBAction)mdr_insert_new:(id)sender
@@ -587,8 +525,10 @@ error:
 {
   int no = get_microdrive_no( [sender tag] );
 
-  [[EmulationSessionController instance] if1MdrWriteProtect:[sender state] == NSOffState
-                                inDrive:no];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  [session if1MdrWriteProtect:[sender state] == NSOffState inDrive:no];
+  [session unpause];
 }
 
 - (IBAction)open:(id)sender
@@ -1221,6 +1161,7 @@ save_as_exit:
   [hostLaunchFiles release];
   [hostLaunchReady release];
   [savePanelAccessoryView release];
+  [storageTargets release];
   [super dealloc];
 }
 
@@ -1274,27 +1215,27 @@ save_as_exit:
   [NSApp postEvent:event1 atStart:NO];
 }
 
-- (void)ui_menu_activate_media_cartridge:(NSNumber*)active
+- (void)updateCartridgeMenus:(NSDictionary *)media
 {
-  [cartridge setEnabled:[active boolValue]];
-}
-
-- (void)ui_menu_activate_media_cartridge_dock:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_cartridge_dock_eject:(NSNumber*)active
-{
-  dockEject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_cartridge_if2:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_cartridge_if2_eject:(NSNumber*)active
-{
-  if2Eject = [active boolValue];
+  if( [[EmulationSessionController instance] isStopping] ) return;
+  cartridge.enabled = [media[@"cartridge"] boolValue];
+  dockEject = [media[@"dock"] boolValue];
+  if2Eject = [media[@"if2"] boolValue];
+  unsigned available = [media[@"available"] unsignedIntValue];
+  unsigned inserted = [media[@"inserted"] unsignedIntValue];
+  unsigned protected = [media[@"protected"] unsignedIntValue];
+  mdr1.enabled = !!( available & 1 );
+  mdr2.enabled = !!( available & 2 );
+  if1Wp1.state = !!( protected & 1 );
+  if1Wp2.state = !!( protected & 2 );
+  if1M1Eject = inserted & 1;
+  if1M2Eject = inserted & 2;
+  if1M3Eject = inserted & 4;
+  if1M4Eject = inserted & 8;
+  if1M5Eject = inserted & 16;
+  if1M6Eject = inserted & 32;
+  if1M7Eject = inserted & 64;
+  if1M8Eject = inserted & 128;
 }
 
 - (void)updateDiskMenus:(NSArray *)drives
@@ -1311,162 +1252,13 @@ save_as_exit:
   diskWpB.state = diskLoadedB && [b[@"protected"] boolValue];
 }
 
-- (void)ui_menu_activate_media_ide:(NSNumber*)active
+- (void)updateStorageMenus:(NSArray *)targets
 {
-  [ideMaster setEnabled:[active boolValue]];
-  [ideSlave setEnabled:NO];
-  if( settings_current.simpleide_active || settings_current.zxatasp_active ||
-      settings_current.divide_enabled )
-    [ideSlave setEnabled:[active boolValue]];
-}
-
-- (void)ui_menu_activate_media_ide_divide:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_ide_divide_master_eject:(NSNumber*)active
-{
-  ideDivideEjectMaster = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_ide_divide_slave_eject:(NSNumber*)active
-{
-  ideDivideEjectSlave = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_ide_simple8bit:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_ide_simple8bit_master_eject:(NSNumber*)active
-{
-  ideSimple8BitEjectMaster = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_ide_simple8bit_slave_eject:(NSNumber*)active
-{
-  ideSimple8BitEjectSlave = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_ide_zxatasp:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_ide_zxatasp_master_eject:(NSNumber*)active
-{
-  ideZxataspEjectMaster = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_ide_zxatasp_slave_eject:(NSNumber*)active
-{
-  ideZxataspEjectSlave = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_ide_zxcf:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_ide_zxcf_eject:(NSNumber*)active
-{
-  ideZxcfEject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_ide_divmmc:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_ide_divmmc_eject:(NSNumber*)active
-{
-  ideDivmmcEject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_ide_zxmmc:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_ide_zxmmc_eject:(NSNumber*)active
-{
-  ideZxmmcEject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1:(NSNumber*)active
-{
-  [mdr1 setEnabled:[active boolValue]];
-  [mdr2 setEnabled:[active boolValue]];
-}
-
-- (void)ui_menu_activate_media_if1_m1_eject:(NSNumber*)active
-{
-  if1M1Eject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1_m1_wp_set:(NSNumber*)active
-{
-  [if1Wp1 setState:[active boolValue] == YES ? NSOffState : NSOnState];
-}
-
-- (void)ui_menu_activate_media_if1_m2_eject:(NSNumber*)active
-{
-  if1M2Eject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1_m2_wp_set:(NSNumber*)active
-{
-  [if1Wp2 setState:[active boolValue] == YES ? NSOffState : NSOnState];
-}
-
-- (void)ui_menu_activate_media_if1_m3_eject:(NSNumber*)active
-{
-  if1M3Eject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1_m3_wp_set:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_if1_m4_eject:(NSNumber*)active
-{
-  if1M4Eject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1_m4_wp_set:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_if1_m5_eject:(NSNumber*)active
-{
-  if1M5Eject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1_m5_wp_set:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_if1_m6_eject:(NSNumber*)active
-{
-  if1M6Eject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1_m6_wp_set:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_if1_m7_eject:(NSNumber*)active
-{
-  if1M7Eject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1_m7_wp_set:(NSNumber*)active
-{
-}
-
-- (void)ui_menu_activate_media_if1_m8_eject:(NSNumber*)active
-{
-  if1M8Eject = [active boolValue];
-}
-
-- (void)ui_menu_activate_media_if1_m8_wp_set:(NSNumber*)active
-{
+  if( [[EmulationSessionController instance] isStopping] ) return;
+  [storageTargets release];
+  storageTargets = [targets copy];
+  ideMaster.enabled = targets.count > 0;
+  ideSlave.enabled = targets.count > 1;
 }
 
 - (void)updateRecordingMenus:(RecordingState)state
@@ -1490,6 +1282,7 @@ save_as_exit:
 
 - (BOOL)validateMenuItem:(NSMenuItem*)menuItem
 {
+  if( menuItem.action == @selector( cart_eject: ) ) return dockEject || if2Eject;
   MachineControls option = 0;
   if( menuItem.action == @selector( joystick_keyboard: ) ) option = MachineKeyboardJoystick;
   else if( menuItem.action == @selector( keyboard_recreated: ) ) option = MachineRecreatedKeyboard;
@@ -1527,16 +1320,14 @@ save_as_exit:
   case 18:
   case 19:
     return ( recordingState & RecordingRZXWriting ) && !( recordingState & RecordingCompetition );
+  case 41: return storageTargets.count > 0;
+  case 42: return storageTargets.count > 1;
   case 51:
   case 61:
-    return ideSimple8BitEjectMaster || ideZxataspEjectMaster || ideZxcfEject ||
-      ideDivideEjectMaster || ideZxmmcEject || ideDivmmcEject ? YES : NO;
-    break;
+    return storageTargets.count && storageTargets[0][@"backing"] != [NSNull null];
   case 52:
   case 62:
-    return ideSimple8BitEjectSlave || ideZxataspEjectSlave ||
-      ideDivideEjectSlave ? YES : NO;
-    break;
+    return storageTargets.count > 1 && storageTargets[1][@"backing"] != [NSNull null];
   case 70:
     return !profileActive;
     break;
@@ -1903,32 +1694,6 @@ save_as_exit:
   return error;
 }
 
--(int) if1MdrWrite:(int)which saveAs:(bool)saveas
-{
-  int err;
-  char *filename = NULL;
-
-  [[EmulationSessionController instance] pause];
-
-  if( saveas == YES ) {
-    NSString *title = [NSString stringWithFormat:@"Write Microdrive Cartridge %i As", which];
-    filename = cocoaui_savepanel_get_filename( title, @[@"mdr"] );
-
-    if( !filename ) { [[EmulationSessionController instance] unpause]; return 1; }
-  }
-
-  /* We will be calling this from the main thread with emulator paused */
-  err = if1_mdr_write( which, filename );
-
-  if( !err && filename ) [self addRecentSnapshotWithString:@(filename)];
-
-  if( saveas == YES ) free( filename );
-
-  [[EmulationSessionController instance] unpause];
-
-  return err;
-}
-
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs
 {
   if( !settings_current.joy_prompt ) return UI_CONFIRM_JOYSTICK_NONE;
@@ -2272,24 +2037,12 @@ ui_menu_activate( ui_menu_item item, int active )
   switch( item ) {
     
   case UI_MENU_ITEM_MEDIA_CARTRIDGE:
-    method = @selector(ui_menu_activate_media_cartridge:);
-    break;
-    
   case UI_MENU_ITEM_MEDIA_CARTRIDGE_DOCK:
-    method = @selector(ui_menu_activate_media_cartridge_dock:);
-    break;
-    
   case UI_MENU_ITEM_MEDIA_CARTRIDGE_DOCK_EJECT:
-    method = @selector(ui_menu_activate_media_cartridge_dock_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_CARTRIDGE_IF2:
-    method = @selector(ui_menu_activate_media_cartridge_if2:);
-    break;
-    
   case UI_MENU_ITEM_MEDIA_CARTRIDGE_IF2_EJECT:
-    method = @selector(ui_menu_activate_media_cartridge_if2_eject:);
-    break;
+    cocoa_invalidate_disk_menus();
+    return 0;
 
   case UI_MENU_ITEM_MEDIA_DISK ... UI_MENU_ITEM_MEDIA_DISK_OPUS_2_WP_SET:
     /* The core may still be inside a host operation. Never query it here. */
@@ -2310,124 +2063,43 @@ ui_menu_activate( ui_menu_item item, int active )
     break;
 
   case UI_MENU_ITEM_MEDIA_IDE:
-    method = @selector(ui_menu_activate_media_ide:);
-    break;
-    
   case UI_MENU_ITEM_MEDIA_IDE_SIMPLE8BIT:
-    method = @selector(ui_menu_activate_media_ide_simple8bit:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IDE_SIMPLE8BIT_MASTER_EJECT:
-    method = @selector(ui_menu_activate_media_ide_simple8bit_master_eject:);
-    break;
-    
   case UI_MENU_ITEM_MEDIA_IDE_SIMPLE8BIT_SLAVE_EJECT:
-    method = @selector(ui_menu_activate_media_ide_simple8bit_slave_eject:);
-    break;
-    
   case UI_MENU_ITEM_MEDIA_IDE_ZXATASP:
-    method = @selector(ui_menu_activate_media_ide_zxatasp:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IDE_ZXATASP_MASTER_EJECT:
-    method = @selector(ui_menu_activate_media_ide_zxatasp_master_eject:);
-    break;
-    
   case UI_MENU_ITEM_MEDIA_IDE_ZXATASP_SLAVE_EJECT:
-    method = @selector(ui_menu_activate_media_ide_zxatasp_slave_eject:);
-    break;
-    
   case UI_MENU_ITEM_MEDIA_IDE_ZXCF:
-    method = @selector(ui_menu_activate_media_ide_zxcf:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IDE_ZXCF_EJECT:
-    method = @selector(ui_menu_activate_media_ide_zxcf_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IDE_DIVMMC:
-    method = @selector(ui_menu_activate_media_ide_divmmc:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IDE_DIVMMC_EJECT:
-    method = @selector(ui_menu_activate_media_ide_divmmc_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IDE_ZXMMC:
-    method = @selector(ui_menu_activate_media_ide_zxmmc:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IDE_ZXMMC_EJECT:
-    method = @selector(ui_menu_activate_media_ide_zxmmc_eject:);
-    break;
+  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE:
+  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE_MASTER_EJECT:
+  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE_SLAVE_EJECT:
+    cocoa_invalidate_disk_menus();
+    return 0;
 
   case UI_MENU_ITEM_MEDIA_IF1:
-    method = @selector(ui_menu_activate_media_if1:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M1_EJECT:
-    method = @selector(ui_menu_activate_media_if1_m1_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M1_WP_SET:
-    method = @selector(ui_menu_activate_media_if1_m1_wp_set:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M2_EJECT:
-    method = @selector(ui_menu_activate_media_if1_m2_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M2_WP_SET:
-    method = @selector(ui_menu_activate_media_if1_m2_wp_set:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M3_EJECT:
-    method = @selector(ui_menu_activate_media_if1_m3_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M3_WP_SET:
-    method = @selector(ui_menu_activate_media_if1_m3_wp_set:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M4_EJECT:
-    method = @selector(ui_menu_activate_media_if1_m4_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M4_WP_SET:
-    method = @selector(ui_menu_activate_media_if1_m4_wp_set:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M5_EJECT:
-    method = @selector(ui_menu_activate_media_if1_m5_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M5_WP_SET:
-    method = @selector(ui_menu_activate_media_if1_m5_wp_set:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M6_EJECT:
-    method = @selector(ui_menu_activate_media_if1_m6_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M6_WP_SET:
-    method = @selector(ui_menu_activate_media_if1_m6_wp_set:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M7_EJECT:
-    method = @selector(ui_menu_activate_media_if1_m7_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M7_WP_SET:
-    method = @selector(ui_menu_activate_media_if1_m7_wp_set:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M8_EJECT:
-    method = @selector(ui_menu_activate_media_if1_m8_eject:);
-    break;
-
   case UI_MENU_ITEM_MEDIA_IF1_M8_WP_SET:
-    method = @selector(ui_menu_activate_media_if1_m8_wp_set:);
-    break;
+    cocoa_invalidate_disk_menus();
+    return 0;
 
   case UI_MENU_ITEM_MEDIA_IF1_RS232_UNPLUG_R:
   case UI_MENU_ITEM_MEDIA_IF1_RS232_UNPLUG_T:
@@ -2435,17 +2107,7 @@ ui_menu_activate( ui_menu_item item, int active )
     break;
 
 
-  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE:
-    method = @selector(ui_menu_activate_media_ide_divide:);
-    break;
 
-  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE_MASTER_EJECT:
-    method = @selector(ui_menu_activate_media_ide_divide_master_eject:);
-    break;
-    
-  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE_SLAVE_EJECT:
-    method = @selector(ui_menu_activate_media_ide_divide_slave_eject:);
-    break;
     
   case UI_MENU_ITEM_TAPE_RECORDING:
     method = @selector(ui_menu_activate_tape_record:);

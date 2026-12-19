@@ -281,17 +281,101 @@ cocoa_invalidate_disk_menus( void )
   return snapshot;
 }
 
+/* The two native menus address the first active controller, never a
+   combination of master and slave from different interfaces. */
+-(bycopy NSArray *) storageTargets
+{
+  static const periph_type controllers[] = { PERIPH_TYPE_DIVIDE, PERIPH_TYPE_SIMPLEIDE,
+    PERIPH_TYPE_ZXATASP, PERIPH_TYPE_ZXCF, PERIPH_TYPE_DIVMMC, PERIPH_TYPE_ZXMMC };
+  NSMutableArray *targets = [NSMutableArray array];
+  for( NSUInteger i = 0; i < sizeof(controllers) / sizeof(*controllers); i++ ) {
+    periph_type controller = controllers[i];
+    BOOL dual = controller == PERIPH_TYPE_DIVIDE || controller == PERIPH_TYPE_SIMPLEIDE ||
+                controller == PERIPH_TYPE_ZXATASP;
+    for( int slot = 0; slot < ( dual ? 2 : 1 ); slot++ ) {
+      libspectrum_ide_unit unit = slot ? LIBSPECTRUM_IDE_SLAVE : LIBSPECTRUM_IDE_MASTER;
+      fuse_mass_storage_info *info = NULL;
+      if( fuse_host_copy_mass_storage_info( controller, unit, &info ) != FUSE_HOST_OPERATION_OK )
+        return nil;
+      if( info->active ) {
+        NSData *name = info->backing_name ? [NSData dataWithBytes:info->backing_name
+          length:strlen( info->backing_name )] : nil;
+        [targets addObject:@{ @"controller": @(controller), @"slot": @(slot),
+                              @"backing": name ?: [NSNull null] }];
+      }
+      fuse_mass_storage_info_free( info );
+      if( !targets.count ) break;
+    }
+    if( targets.count ) break;
+  }
+  return [NSArray arrayWithArray:targets];
+}
+
+-(BOOL) changeStorage:(bycopy NSDictionary *)target path:(bycopy NSString *)path eject:(BOOL)eject
+{
+  if( ![self canPerformPausedOperation] || !target || ![[self storageTargets] containsObject:target] )
+    return NO;
+  periph_type controller = [target[@"controller"] intValue];
+  libspectrum_ide_unit unit = [target[@"slot"] boolValue] ? LIBSPECTRUM_IDE_SLAVE : LIBSPECTRUM_IDE_MASTER;
+  cocoa_invalidate_disk_menus();
+  if( !path && !eject ) return fuse_host_commit_mass_storage( controller, unit ) == FUSE_HOST_OPERATION_OK;
+  /* Replacement and eject still use the existing dirty-media questions. */
+  const char *file = path.fileSystemRepresentation;
+  if( !eject && !file ) return NO;
+  switch( controller ) {
+  case PERIPH_TYPE_DIVIDE: return !( eject ? divide_eject( unit ) : divide_insert( file, unit ) );
+  case PERIPH_TYPE_SIMPLEIDE: return !( eject ? simpleide_eject( unit ) : simpleide_insert( file, unit ) );
+  case PERIPH_TYPE_ZXATASP: return !( eject ? zxatasp_eject( unit ) : zxatasp_insert( file, unit ) );
+  case PERIPH_TYPE_ZXCF: return !( eject ? zxcf_eject() : zxcf_insert( file ) );
+  case PERIPH_TYPE_DIVMMC: return !( eject ? divmmc_eject() : divmmc_insert( file ) );
+  case PERIPH_TYPE_ZXMMC: return !( eject ? zxmmc_eject() : zxmmc_insert( file ) );
+  default: return NO;
+  }
+}
+
+-(NSDictionary *) cartridgeMenus
+{
+  unsigned inserted = 0, protected = 0, available = 0;
+  for( int i = 0; i < 8; i++ ) {
+    fuse_microdrive_info *info = NULL;
+    if( fuse_host_copy_microdrive_info( i, &info ) != FUSE_HOST_OPERATION_OK ) return nil;
+    if( info->available ) available |= 1u << i;
+    if( info->available && info->inserted ) {
+      inserted |= 1u << i;
+      if( info->write_protected ) protected |= 1u << i;
+    }
+    fuse_microdrive_info_free( info );
+  }
+  fuse_cartridge_info *if2 = NULL, *dock = NULL;
+  if( fuse_host_copy_cartridge_info( FUSE_CARTRIDGE_INTERFACE2, &if2 ) != FUSE_HOST_OPERATION_OK )
+    return nil;
+  if( fuse_host_copy_cartridge_info( FUSE_CARTRIDGE_TIMEX_DOCK, &dock ) != FUSE_HOST_OPERATION_OK ) {
+    fuse_cartridge_info_free( if2 );
+    return nil;
+  }
+  NSDictionary *media = @{ @"available": @(available), @"inserted": @(inserted),
+    @"protected": @(protected), @"cartridge": @(if2->available || dock->available),
+    @"if2": @(if2->loaded), @"dock": @(dock->loaded) };
+  fuse_cartridge_info_free( if2 );
+  fuse_cartridge_info_free( dock );
+  return media;
+}
+
 -(void) publishDiskMenusIfNeeded
 {
   if( !atomic_exchange( &diskMenusDirty, false ) ) return;
   NSDictionary *a = [self diskSnapshot:0], *b = [self diskSnapshot:1];
-  if( !a || !b ) {
+  NSArray *targets = [self storageTargets];
+  NSDictionary *media = [self cartridgeMenus];
+  if( !a || !b || !targets || !media ) {
     cocoa_invalidate_disk_menus();
     return;
   }
   NSArray *drives = @[ a, b ];
   dispatch_async( dispatch_get_main_queue(), ^{
     [[FuseController singleton] updateDiskMenus:drives];
+    [[FuseController singleton] updateStorageMenus:targets];
+    [[FuseController singleton] updateCartridgeMenus:media];
   });
 }
 
@@ -1150,23 +1234,39 @@ apply_adapter_edits( NSDictionary *edits )
 {
   ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
 
-  if( drive )
-    ui_media_drive_save( drive->controller_index, which, saveas );
+  if( !drive || ![self canPerformPausedOperation] ) return;
+  fuse_disk_controller controller = drive->controller_index;
+  fuse_disk_drive_info *info = NULL;
+  if( fuse_host_copy_disk_drive_info( controller, which, &info ) != FUSE_HOST_OPERATION_OK ) return;
+  if( info->loaded ) {
+    NSString *path = info->filename ? @(info->filename) : nil;
+    if( saveas || !info->filename ) {
+      NSString *title = [NSString stringWithFormat:@"Write %s As", info->name];
+      path = [proxy_session chooseDiskPath:title types:cocoa_disk_save_types( controller )];
+    }
+    if( path && [self canPerformPausedOperation] &&
+        fuse_host_save_disk_file( controller, which, path.fileSystemRepresentation ) == FUSE_HOST_OPERATION_OK )
+      [proxy_session diskSaved:path];
+  }
+  fuse_disk_drive_info_free( info );
 }
 
 -(void) diskFlip:(int)which side:(int)flip
 {
   ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
 
-  if( drive ) ui_media_drive_flip( drive->controller_index, which, flip );
+  if( drive && [self canPerformPausedOperation] )
+    fuse_host_set_disk_flipped( drive->controller_index, which, flip );
+  cocoa_invalidate_disk_menus();
 }
 
 -(void) diskWriteProtect:(int)which protect:(int)write
 {
   ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
 
-  if( drive )
-    ui_media_drive_writeprotect( drive->controller_index, which, write );
+  if( drive && [self canPerformPausedOperation] )
+    fuse_host_set_disk_write_protected( drive->controller_index, which, write );
+  cocoa_invalidate_disk_menus();
 }
 
 -(int) snapshotWrite:(const char *)filename
@@ -1420,32 +1520,64 @@ apply_adapter_edits( NSDictionary *edits )
 
 -(void) if1MdrCartSave:(int)drive saveAs:(bool)saveas
 {
-  if1_mdr_save( drive, saveas );
+  fuse_microdrive_info *info = NULL;
+  if( ![self canPerformPausedOperation] ||
+      fuse_host_copy_microdrive_info( drive, &info ) != FUSE_HOST_OPERATION_OK ) return;
+  if( info->available && info->inserted ) {
+    if( !saveas && info->filename ) {
+      fuse_host_save_microdrive( drive, NULL );
+    } else {
+      NSString *title = [NSString stringWithFormat:@"Write Microdrive Cartridge %i As", drive + 1];
+      NSString *path = [proxy_session chooseDiskPath:title types:@[ @"mdr" ]];
+      if( path && [self canPerformPausedOperation] &&
+          fuse_host_save_microdrive( drive, path.fileSystemRepresentation ) == FUSE_HOST_OPERATION_OK )
+        [proxy_session diskSaved:path];
+    }
+  }
+  fuse_microdrive_info_free( info );
 }
 
 -(void) if1MdrWriteProtect:(int)w inDrive:(int)drive
 {
-  if1_mdr_writeprotect( drive, w );
+  if( [self canPerformPausedOperation] ) fuse_host_set_microdrive_write_protected( drive, w );
+}
+
+-(int) changeCartridge:(fuse_cartridge_slot)slot filename:(const char *)filename
+{
+  if( ![self canPerformPausedOperation] ) return FUSE_HOST_OPERATION_BUSY;
+  fuse_cartridge_info *info = NULL;
+  fuse_host_operation_result result = fuse_host_copy_cartridge_info( slot, &info );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  BOOL allowed = info->available && ( filename || info->loaded );
+  fuse_cartridge_info_free( info );
+  if( !allowed || stop_rzx_before_reset() ) return FUSE_HOST_OPERATION_CANCELLED;
+  begin_settings_errors( hostDiagnostics );
+  result = filename ? fuse_host_insert_cartridge( slot, filename ) : fuse_host_eject_cartridge( slot );
+  if( result == FUSE_HOST_OPERATION_FAILED )
+    [self finishMachineErrors:@"The emulator could not reset after changing the cartridge."];
+  else
+    selectionErrors = nil;
+  return result;
 }
 
 -(int) if2Insert:(const char *)filename
 {
-  return if2_insert( filename );
+  return [self changeCartridge:FUSE_CARTRIDGE_INTERFACE2 filename:filename];
 }
 
--(void) if2Eject
+-(int) if2Eject
 {
-  if2_eject();
+  return [self changeCartridge:FUSE_CARTRIDGE_INTERFACE2 filename:NULL];
 }
 
 -(int) dckInsert:(const char *)filename
 {
-  return dck_insert( filename );
+  return [self changeCartridge:FUSE_CARTRIDGE_TIMEX_DOCK filename:filename];
 }
 
--(void) dckEject
+-(int) dckEject
 {
-  dck_eject();
+  return [self changeCartridge:FUSE_CARTRIDGE_TIMEX_DOCK filename:NULL];
 }
 
 -(int) simpleideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit
@@ -1868,7 +2000,19 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
 
 -(int) if1MdrWrite:(int)which saveAs:(bool)saveas
 {
-  return [proxy_session if1MdrWrite:which saveAs:saveas];
+  /* Save-on-eject is nested in the legacy operation. Never re-enter the
+     worker from the panel or submit a second host operation here. */
+  NSString *path = nil;
+  if( saveas ) {
+    NSString *title = [NSString stringWithFormat:@"Write Microdrive Cartridge %i As", which + 1];
+    fuse_emulation_pause();
+    path = [proxy_session chooseDiskPath:title types:@[ @"mdr" ]];
+    fuse_emulation_unpause();
+    if( !path ) return 1;
+  }
+  int error = if1_mdr_write( which, path.fileSystemRepresentation );
+  if( !error && path ) [proxy_session diskSaved:path];
+  return error;
 }
 
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs

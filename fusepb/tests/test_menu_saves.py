@@ -3,6 +3,7 @@
 import pathlib
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -62,7 +63,15 @@ static char *cocoaui_savepanel_get_filename(NSString *title, NSArray *types) {
 - (int)if1MdrWrite:(int)which saveAs:(bool)saveas;
 - (void)addRecentSnapshotWithString:(NSString *)file;
 @end
+#define proxy_session self
+static void fuse_emulation_pause(void) { pause_count++; }
+static void fuse_emulation_unpause(void) { pause_count--; }
 @implementation TestController
+- (NSString *)chooseDiskPath:(NSString *)title types:(NSArray *)types {
+  assert(pause_count > 0); chooser_count++;
+  return selected ? @(selected) : nil;
+}
+- (void)diskSaved:(NSString *)path { [self addRecentSnapshotWithString:path]; }
 - (void)addRecentSnapshotWithString:(NSString *)file { assert(file); [recents addObject:file]; }
 '''
 
@@ -71,6 +80,7 @@ SUFFIX = r'''
 int main(void) {
   @autoreleasepool {
     TestController *c = [TestController new]; c->recents = [NSMutableArray new];
+    /* CHECK_ROUTING */
     selected = "first.mdr";
     assert(![c if1MdrWrite:0 saveAs:YES]);
     assert(!strcmp(microdrive[0].filename, "first.mdr"));
@@ -122,9 +132,22 @@ def main():
   assert 'free( filename );' in function(controller, '- (void)openRecent:')
   rzx = function(controller, '- (IBAction)rzx_start_snap:')
   assert rzx.count('free( snap );') == 3
-  harness = (PREFIX + function(core, 'int\nif1_mdr_write(') + MIDDLE +
+  menu = ET.parse(ROOT / 'fusepb/xibs/MainMenu.xib')
+  checks = []
+  for slot, base in enumerate((30, 80)):
+    submenu = menu.find(f".//menu[@title='Microdrive {slot + 1}']")
+    for offset, action in enumerate(('insert_new', 'insert', 'eject', 'save', 'save_as', 'writep')):
+      item = next(item for item in submenu.findall('items/menuItem')
+                  if item.find(f"connections/action[@selector='mdr_{action}:']") is not None)
+      tag = int(item.get('tag', '0'))
+      assert tag == base + offset, (slot, action, tag)
+      checks.append(f'    assert(get_microdrive_no({tag}) == {slot});')
+  routing = function(controller, 'static int\nget_microdrive_no(')
+  worker = (ROOT / 'fusepb/models/Emulator.m').read_text()
+  harness = (PREFIX + routing + '\n' + function(core, 'int\nif1_mdr_write(') + MIDDLE +
              function(controller, '-(int) tapeWrite\n') + '\n' +
-             function(controller, '-(int) if1MdrWrite:') + SUFFIX)
+             function(worker, '-(int) if1MdrWrite:') +
+             SUFFIX.replace('    /* CHECK_ROUTING */', '\n'.join(checks)))
   with tempfile.TemporaryDirectory(prefix='fuse-menu-saves-') as directory:
     path = pathlib.Path(directory) / 'test.m'
     binary = pathlib.Path(directory) / 'test'

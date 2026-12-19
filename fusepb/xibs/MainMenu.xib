@@ -503,13 +503,13 @@
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <menu key="submenu" title="Microdrive 1" id="1085">
                                     <items>
-                                        <menuItem title="New" id="1086">
+                                        <menuItem title="New" tag="30" id="1086">
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>
                                                 <action selector="mdr_insert_new:" target="346" id="1134"/>
                                             </connections>
                                         </menuItem>
-                                        <menuItem title="Open…" id="1106">
+                                        <menuItem title="Open…" tag="31" id="1106">
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>
                                                 <action selector="mdr_insert:" target="346" id="1135"/>
@@ -546,13 +546,13 @@
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <menu key="submenu" title="Microdrive 2" id="1088">
                                     <items>
-                                        <menuItem title="New" id="1110">
+                                        <menuItem title="New" tag="80" id="1110">
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>
                                                 <action selector="mdr_insert_new:" target="346" id="1139"/>
                                             </connections>
                                         </menuItem>
-                                        <menuItem title="Open…" id="1089">
+                                        <menuItem title="Open…" tag="81" id="1089">
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>
                                                 <action selector="mdr_insert:" target="346" id="1140"/>

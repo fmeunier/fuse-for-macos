@@ -313,6 +313,11 @@ overlay_item_state( ui_statusbar_state state )
   return [self isStopping] ? nil : [proxy_emulator mappedMemorySnapshot];
 }
 
+-(BOOL) changeStorage:(NSDictionary *)target path:(NSString *)path eject:(BOOL)eject
+{
+  return ![self isStopping] && [proxy_emulator changeStorage:target path:path eject:eject];
+}
+
 -(NSDictionary *) diskSnapshot:(int)slot
 {
   return [self isStopping] ? nil : [proxy_emulator diskSnapshot:slot];
@@ -483,11 +488,11 @@ overlay_item_state( ui_statusbar_state state )
 }
 -(void) if2Eject
 {
-  [proxy_emulator if2Eject];
+  if( [proxy_emulator if2Eject] == FUSE_HOST_OPERATION_FAILED ) [self stop];
 }
 -(void) dckEject
 {
-  [proxy_emulator dckEject];
+  if( [proxy_emulator dckEject] == FUSE_HOST_OPERATION_FAILED ) [self stop];
 }
 -(void) movieStartRecording:(const char *)filename
 {
@@ -541,11 +546,15 @@ overlay_item_state( ui_statusbar_state state )
 }
 -(int) if2Insert:(const char *)filename
 {
-  return [proxy_emulator if2Insert:filename];
+  int result = [proxy_emulator if2Insert:filename];
+  if( result == FUSE_HOST_OPERATION_FAILED ) [self stop];
+  return result;
 }
 -(int) dckInsert:(const char *)filename
 {
-  return [proxy_emulator dckInsert:filename];
+  int result = [proxy_emulator dckInsert:filename];
+  if( result == FUSE_HOST_OPERATION_FAILED ) [self stop];
+  return result;
 }
 -(int) simpleideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit
 {
@@ -802,10 +811,6 @@ overlay_item_state( ui_statusbar_state state )
   return [[FuseController singleton] tapeWrite];
 }
 
--(int) if1MdrWrite:(int)which saveAs:(bool)saveas
-{
-  return [[FuseController singleton] if1MdrWrite:which saveAs:saveas];
-}
 
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type
                                    inputs:(int)inputs

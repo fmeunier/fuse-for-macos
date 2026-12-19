@@ -362,6 +362,10 @@ check_storage( cocoa_startup_dispatch *dispatch, const char *device )
   }
   assert( cocoa_dispatch_startup( dispatch ) == ( inactive ? FUSE_HOST_OPERATION_MEDIA_ERROR :
                                                              FUSE_HOST_OPERATION_OK ) );
+  Emulator *worker = [Emulator instance];
+  [worker pause];
+  NSArray *targets = [worker storageTargets];
+  assert( targets && targets.count == ( inactive ? 0 : slave ? 2 : 1 ) );
   for( int i = 0; i < ( slave ? 2 : 1 ); i++ ) {
     fuse_mass_storage_info *info = NULL;
     libspectrum_ide_unit unit = i ? LIBSPECTRUM_IDE_SLAVE : LIBSPECTRUM_IDE_MASTER;
@@ -370,7 +374,17 @@ check_storage( cocoa_startup_dispatch *dispatch, const char *device )
     if( inactive ) assert( !info->backing_name );
     else assert( info->backing_name && !strcmp( info->backing_name, i ? slave : master ) );
     fuse_mass_storage_info_free( info );
+    if( inactive ) continue;
+    NSDictionary *target = targets[i];
+    assert( [target[@"controller"] isEqual:@(controller)] && [target[@"slot"] isEqual:@(i)] );
+    assert( [worker changeStorage:target path:nil eject:NO] );
+    assert( [worker changeStorage:target path:nil eject:YES] );
+    assert( ![worker changeStorage:target path:nil eject:NO] );
+    assert( [worker storageTargets][i][@"backing"] == [NSNull null] );
+    assert( [worker changeStorage:[worker storageTargets][i] path:@(i ? slave : master) eject:NO] );
+    assert( [[worker storageTargets][i] isEqual:target] );
   }
+  [worker unpause];
 }
 
 @interface Emulator (InputProbe)
@@ -858,8 +872,10 @@ check_generic_disk( cocoa_startup_dispatch *dispatch, const char *mode )
   BOOL flipped = info->flipped, protected = info->write_protected;
   fuse_disk_drive_info_free( info );
   check_disk_menus( worker );
+  [worker pause];
   [worker diskFlip:0 side:!flipped];
   [worker diskWriteProtect:0 protect:!protected];
+  [worker unpause];
   NSDictionary *changed = [worker diskSnapshot:0];
   assert( [changed[@"flipped"] boolValue] != flipped );
   assert( [changed[@"protected"] boolValue] != protected );
@@ -914,6 +930,13 @@ check_dock( cocoa_startup_dispatch *dispatch, const char *mode )
   assert( !!info->available == !missing && !!info->loaded == !missing );
   if( !missing ) assert( info->filename && !strcmp( info->filename, path ) );
   fuse_cartridge_info_free( info );
+  if( !missing ) {
+    Emulator *worker = [Emulator instance];
+    [worker pause];
+    assert( [worker dckEject] == FUSE_HOST_OPERATION_OK );
+    assert( [worker dckInsert:path] == FUSE_HOST_OPERATION_OK );
+    [worker unpause];
+  }
 }
 
 static void
@@ -937,6 +960,19 @@ check_microdrives( cocoa_startup_dispatch *dispatch, const char *mode )
     if( occupied == 1 && i == 1 ) assert( info->filename && !strcmp( info->filename, path ) );
     else assert( !info->filename );
     fuse_microdrive_info_free( info );
+  }
+  if( occupied == 1 ) {
+    Emulator *worker = [Emulator instance];
+    [worker pause];
+    fuse_microdrive_info *before = NULL, *after = NULL;
+    assert( fuse_host_copy_microdrive_info( 1, &before ) == FUSE_HOST_OPERATION_OK );
+    [worker if1MdrWriteProtect:!before->write_protected inDrive:1];
+    [worker if1MdrCartSave:1 saveAs:NO];
+    assert( fuse_host_copy_microdrive_info( 1, &after ) == FUSE_HOST_OPERATION_OK );
+    assert( !after->modified && after->write_protected != before->write_protected );
+    fuse_microdrive_info_free( before );
+    fuse_microdrive_info_free( after );
+    [worker unpause];
   }
 }
 
@@ -1197,6 +1233,11 @@ probe_host_rom_init( int argc, char **argv )
       assert( info->loaded && info->filename && !strcmp( info->filename, native.if2_file ) );
       fuse_cartridge_info_free( info );
       assert( fuse_host_copy_memory( 0x3fff, 1, &byte ) == FUSE_HOST_OPERATION_OK && byte == 0x52 );
+      Emulator *worker = [Emulator instance];
+      [worker pause];
+      assert( [worker if2Eject] == FUSE_HOST_OPERATION_OK );
+      assert( [worker if2Insert:native.if2_file] == FUSE_HOST_OPERATION_OK );
+      [worker unpause];
     }
     if( !strcmp( mode, "bundled" ) ) {
       /* Exercise the real Settings worker boundary, not a hand-encoded edit. */
