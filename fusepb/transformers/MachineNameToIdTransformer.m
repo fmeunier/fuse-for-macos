@@ -25,8 +25,7 @@
 */
 
 #import "MachineNameToIdTransformer.h"
-
-#include "machine.h"
+#import "CAMachines.h"
 
 @implementation MachineNameToIdTransformer
 
@@ -58,7 +57,8 @@
                 [value class]];
   }
 
-  return [NSString stringWithFormat:@"%d", machine_get_index(machine_get_type(machineInputValue))];
+  Machine *machine = machineInputValue ? [Machine machineForIdentifier:@(machineInputValue)] : nil;
+  return machine ? @(machine.catalogueIndex).stringValue : @"-1";
 }
 
 - (id)reverseTransformedValue:(id)value
@@ -76,7 +76,9 @@
                 [value class]];
   }
 
-  return @(machine_types[machineInputValue]->id);
+  NSArray<Machine *> *machines = [Machine allMachines];
+  if( machineInputValue < 0 || (NSUInteger)machineInputValue >= machines.count ) return nil;
+  return machines[machineInputValue].identifier;
 }
 
 @end

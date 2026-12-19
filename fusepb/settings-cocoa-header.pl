@@ -145,8 +145,8 @@ sub emit_bindings {
 NSInteger
 machineroms_compare( id dict1, id dict2, void *context )
 {
-  int first = machine_get_index( [[dict1 objectForKey:@"machine"] machineType] );
-  int second = machine_get_index( [[dict2 objectForKey:@"machine"] machineType] );
+  NSUInteger first = [[dict1 objectForKey:@"machine"] catalogueIndex];
+  NSUInteger second = [[dict2 objectForKey:@"machine"] catalogueIndex];
   if( first < second ) return NSOrderedAscending;
   if( first > second ) return NSOrderedDescending;
   return NSOrderedSame;
@@ -161,14 +161,14 @@ settings_rom_path_string( const char *path )
 NSMutableArray*
 settings_set_rom_array( settings_info *settings )
 {
-  NSMutableArray *machineroms = [NSMutableArray arrayWithCapacity:machine_count];
+  NSMutableArray *machineroms = [NSMutableArray array];
   NSMutableDictionary *roms;
   Machine *machine;
 
 CODE
   for my $id ( sort keys %machine_roms ) {
     print <<"CODE";
-  machine = [Machine machineForType:machine_get_type("$id")];
+  machine = [Machine machineForIdentifier:\@"$id"];
   roms = [NSMutableDictionary dictionaryWithObjectsAndKeys:
     machine, \@"machine",
     [machine machineName], \@"display_name",
@@ -222,10 +222,10 @@ CODE
   print <<'CODE';
     Machine *machine = [roms objectForKey:@"machine"];
     if( !machine ) continue;
-    int machineType = [machine machineType];
+    NSString *identifier = machine.identifier;
 CODE
   for my $id ( sort keys %machine_roms ) {
-    print "    if( machineType == machine_get_type( \"$id\" ) ) {\n";
+    print "    if( [identifier isEqualToString:\@\"$id\"] ) {\n";
     export_slots( $machine_roms{$id} );
     print "      continue;\n    }\n";
   }

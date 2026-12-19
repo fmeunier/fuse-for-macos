@@ -71,6 +71,7 @@ overlay_item_state( ui_statusbar_state state )
   overlay_state.tape_state = DISPLAY_OVERLAY_STATE_NOT_AVAILABLE;
   if( real_emulator ) return;
 
+  videoPolicy = 0;
   display_presenter = [presenter retain];
   real_emulator = [[Emulator alloc] init];
   stop_requested = NO;
@@ -403,6 +404,29 @@ overlay_item_state( ui_statusbar_state state )
   cocoa_register_defaults();
   [proxy_emulator settingsResetDefaults];
 }
+-(BOOL) isFullscreen
+{
+  return !!( videoPolicy & DisplayFullscreen );
+}
+
+-(void) setWindowFullscreen:(BOOL)fullscreen
+{
+  if( [self isStopping] || fullscreen == [self isFullscreen] ) return;
+  if( fullscreen ) videoPolicy |= DisplayFullscreen;
+  else videoPolicy &= ~DisplayFullscreen;
+  [display_presenter applyVideoPolicy:videoPolicy];
+  [proxy_emulator mirrorFullscreen:fullscreen];
+  if( fullscreen ) [self enterFullscreenMouse];
+  else [self releaseMouse];
+}
+
+-(void) applyVideoSettings:(NSNumber *)settings
+{
+  if( [self isStopping] ) return;
+  videoPolicy = ( videoPolicy & DisplayFullscreen ) | settings.unsignedIntegerValue;
+  [display_presenter applyVideoPolicy:videoPolicy];
+}
+
 -(void) fullscreen
 {
   [display_presenter performFullscreen];

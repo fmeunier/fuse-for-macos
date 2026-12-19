@@ -3,10 +3,14 @@
 #import <objc/runtime.h>
 #import "../models/PokeFinderCommand.h"
 #import "../models/RecordingState.h"
+#import "../content_arrays/CAMachines.h"
 
 #include <assert.h>
 #include <math.h>
 
+extern NSArray *cocoa_machine_ids( void );
+extern NSArray *cocoa_machine_names( void );
+extern BOOL cocoa_video_machine_is_timex_enabled( const char *machine );
 extern unsigned int spectrum_get_frame_count( void );
 extern int tape_present( void );
 extern unsigned char keyboard_return_values[8];
@@ -343,6 +347,8 @@ select_machine( NSString *name )
     assert( [[store stringForKey:@"graphicsfilter"] isEqual:@"normal"] );
     [prefs selectPrefPanel:nil];
     if( phase == 1 ) check_joystick_draft( store );
+    for( NSString *key in @[ @"bilinear", @"statusbar", @"fullscreenpanorama" ] )
+      [store setBool:![store boolForKey:key] forKey:key];
     [store setObject:name forKey:@"machine"];
     assert( [[shared stringForKey:@"machine"] isEqual:original] );
     [prefs.window performClose:nil];
@@ -356,6 +362,44 @@ select_machine( NSString *name )
 }
 
 static NSDictionary *heldMachine;
+static NSArray<Machine *> *heldCatalogue;
+static NSUInteger originalPolicy;
+
+static void
+check_catalogue( NSDictionary *model, double hz )
+{
+  NSArray *ids = @[ @"16", @"48", @"48_ntsc", @"128", @"plus2", @"plus2a", @"plus3", @"plus3e",
+                    @"2048", @"2068", @"ts2068", @"pentagon", @"pentagon512", @"pentagon1024",
+                    @"scorpion", @"se" ];
+  NSArray *names = cocoa_machine_names();
+  assert( [ids isEqual:cocoa_machine_ids()] && ids.count == names.count );
+  for( NSUInteger i = 0; i < ids.count; i++ ) {
+    Machine *entry = [Machine machineForIdentifier:ids[i]];
+    assert( entry && entry.catalogueIndex == i && [entry.machineName isEqual:names[i]] );
+    assert( [Machine machineForType:entry.machineType] == entry );
+    BOOL timex = ( i >= 8 && i <= 10 ) || i == 15;
+    assert( cocoa_video_machine_is_timex_enabled( entry.identifier.UTF8String ) == timex );
+  }
+  assert( ![Machine machineForIdentifier:@"unknown"] && !cocoa_video_machine_is_timex_enabled( NULL ) );
+  Machine *active = [Machine machineForIdentifier:model[@"id"]];
+  assert( active.machineType == [model[@"type"] intValue] );
+  assert( active.capabilities == [model[@"capabilities"] intValue] );
+  double nominal = [model[@"processorSpeed"] doubleValue] / [model[@"tstatesPerFrame"] doubleValue];
+  assert( fabs( nominal - hz ) < 0.001 );
+}
+
+static void
+check_video_policy( void )
+{
+  EmulationSessionController *session = [EmulationSessionController instance];
+  NSNumber *policy = [session valueForKey:@"videoPolicy"];
+  assert( [policy isEqual:[session valueForKeyPath:@"display_presenter.display_presenter.video_policy"]] );
+  if( phase == 1 ) originalPolicy = policy.unsignedIntegerValue;
+  /* All three independent settings toggle on the first Apply, then back. */
+  NSUInteger changed = originalPolicy ^ policy.unsignedIntegerValue;
+  assert( __builtin_popcountl( changed ) == ( phase == 2 ? 3 : 0 ) );
+  if( phase == 3 ) fprintf( stderr, "execution: video policy, machine catalogue and timing passed\n" );
+}
 
 /* Exercise the actual menu targets and distributed-object bridge. Only the
    save panel's result is substituted, including Cancel and a missing parent. */
@@ -502,8 +546,11 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
     check_machine_controls( phase );
     NSDictionary *model = [[EmulationSessionController instance] machineSnapshot];
     assert( [model[@"id"] isEqual:( phase == 2 ? @"48_ntsc" : @"48" )] );
+    check_catalogue( model, hz );
+    check_video_policy();
     if( phase == 1 ) {
       heldMachine = model;
+      heldCatalogue = [Machine allMachines];
       NSWindowController *keys = [[NSClassFromString( @"KeyboardController" ) alloc] init];
       [keys showWindow:nil];
       NSImageView *image = [keys valueForKey:@"keyboardView"];
@@ -902,6 +949,8 @@ check_panel( NSTimer *timer )
         if( !finderProbe && !failureProbe && !earlyBreak ) {
           assert( heldMemory.length == 65536 && ((const unsigned char *)heldMemory.bytes)[0xffff] == 'Z' );
           assert( [heldMachine[@"id"] isEqual:@"48"] );
+          assert( heldCatalogue.count == 16 && [heldCatalogue[1].identifier isEqual:@"48"] );
+          assert( heldCatalogue[8].timex && heldCatalogue[8].machineName.length );
           assert( [heldMatch[@"locations"][0][@"offset"] isEqual:@0x1000] );
           fprintf( stderr, "execution: memory and machine copies survived shutdown\n" );
         }

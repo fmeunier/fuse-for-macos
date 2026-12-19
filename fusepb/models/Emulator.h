@@ -85,6 +85,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) updateEmulation:(NSTimer*)theTimer;
 -(void) updateEmulationForTimeDelta:(CFTimeInterval)deltaTime;
 -(void) setEmulationHz:(float)hz;
+-(oneway void) mirrorFullscreen:(BOOL)fullscreen;
 
 /* FIXME: Could do with a setSettings? maybe we just update settings when
    emulation is paused? */

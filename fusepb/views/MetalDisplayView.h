@@ -36,7 +36,7 @@
   id <MTLTexture> green_disk;
   DisplayFramebuffer *framebuffer;
   DisplayOverlayState overlay_state;
-  BOOL bilinear_filtering_enabled;
+  DisplayVideoPolicy video_policy;
   BOOL accepting_framebuffers;
 }
 

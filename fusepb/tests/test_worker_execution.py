@@ -77,6 +77,8 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
   elif not settings_failure:
     if not sound and 'execution: Settings ROM and printer sheets cancelled without edits' not in output:
       raise RuntimeError('Missing Settings chooser sheet coverage')
+    if 'execution: video policy, machine catalogue and timing passed' not in output:
+      raise RuntimeError('Missing video policy and machine catalogue coverage')
     if 'execution: machine menus and keyboard readback passed' not in output:
       raise RuntimeError('Missing native machine controls coverage')
     if 'execution: native mouse capture and release passed' not in output:

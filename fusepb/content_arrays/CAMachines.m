@@ -25,29 +25,43 @@
 
 #import "CAMachines.h"
 
-#include <libspectrum.h>
-
-#include "machine.h"
+static NSArray<Machine *> *machines;
 
 @implementation Machine
 
-// Predefined global list of machines
-+ (NSArray *)allMachines
+- (instancetype)initWithIdentifier:(NSString *)identifier name:(NSString *)label
+                              type:(int)machineType timex:(BOOL)timex
+                      capabilities:(int)capabilities index:(NSUInteger)index
 {
-    static NSMutableArray *machines;
-    if (!machines) {
-      size_t i;
+  if( ( self = [super init] ) ) {
+    _identifier = [identifier copy];
+    name = [label copy];
+    type = machineType;
+    _timex = timex;
+    _capabilities = capabilities;
+    _catalogueIndex = index;
+  }
+  return self;
+}
 
-      machines = [[NSMutableArray alloc] initWithCapacity:machine_count];
++ (void)installCatalogue:(NSArray<Machine *> *)catalogue
+{
+  NSAssert( NSThread.isMainThread, @"Install machine choices on AppKit" );
+  NSArray *previous = machines;
+  machines = [catalogue copy];
+  [previous release];
+}
 
-      for( i=0; i<machine_count; i++ ) {
-        [machines addObject:
-            [Machine machineWithName:@(libspectrum_machine_name( machine_types[i]->machine ))
-                      andType:machine_types[i]->machine]
-          ];
-      }
-    }
-    return machines;
++ (NSArray<Machine *> *)allMachines
+{
+  return machines ?: @[];
+}
+
++ (Machine *)machineForIdentifier:(NSString *)identifier
+{
+  for( Machine *machine in machines )
+    if( [machine.identifier isEqual:identifier] ) return machine;
+  return nil;
 }
 
 // Retrieve machine with given name from 'allMachines'
@@ -78,16 +92,6 @@
   return nil;
 }
 
-
-// Convenience constructor
-+ (id)machineWithName:(NSString *)aName andType:(int)aValue
-{
-  id newMachine = [[[self alloc] init] autorelease];
-  [newMachine setMachineName:aName];
-  [newMachine setMachineType:aValue];
-
-  return newMachine;
-}
 
 /*
  NSCoding methods
@@ -123,7 +127,8 @@
 
 - (void)dealloc
 {
-  [self setMachineName:nil];   
+  [_identifier release];
+  [name release];
   [super dealloc];
 }
 

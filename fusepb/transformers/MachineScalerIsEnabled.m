@@ -25,8 +25,7 @@
 */
 
 #import "MachineScalerIsEnabled.h"
-
-#include "machine.h"
+#import "CAMachines.h"
 
 @implementation MachineScalerIsEnabled
 
@@ -55,15 +54,8 @@
 - (id)transformedValue:(id)value
 {
   NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-  fuse_machine_info *fmi =
-    machine_get_machine_info([[defaults stringForKey:@"machine"] UTF8String]);
-
-  if( fmi ) {
-    BOOL retval = fmi->timex == timex ? YES : NO;
-    return @(retval);
-  }
-
-  return @(NO);
+  Machine *machine = [Machine machineForIdentifier:[defaults stringForKey:@"machine"]];
+  return @(machine && machine.timex == timex);
 }
 
 @end

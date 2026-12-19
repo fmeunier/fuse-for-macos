@@ -15,7 +15,6 @@
 #include "DisplayPixelConversion.h"
 #include "display.h"
 #include "input.h"
-#include "settings.h"
 
 #define QZ_0 0x1D
 #define QZ_1 0x12
@@ -160,7 +159,7 @@ typedef enum {
 
 static int
 get_offset( int window_width, int window_height, int image_width,
-            int image_height, float *width_adjustment )
+            int image_height, BOOL panorama, float *width_adjustment )
 {
   static const float full_image_ratio = 4.0f / 3.0f;
   static const float top_border_haircut = 24.0f;
@@ -174,7 +173,7 @@ get_offset( int window_width, int window_height, int image_width,
   *width_adjustment = 0.0f;
   if( fabsf( ratio - full_image_ratio ) < 0.01f ) return 0;
 
-  if( !settings_current.full_screen_panorama ) {
+  if( !panorama ) {
     if( ratio > full_image_ratio ) {
       float height_scale = window_height / (float)image_height;
       float height_ratio = window_height * full_image_ratio;
@@ -358,7 +357,7 @@ get_offset( int window_width, int window_height, int image_width,
 
 -(void) drawOverlays:(id <MTLRenderCommandEncoder>)encoder
 {
-  if( !settings_current.statusbar ) return;
+  if( !( video_policy & DisplayStatusBar ) ) return;
 
   switch( overlay_state.disk_state ) {
   case DISPLAY_OVERLAY_STATE_ACTIVE:
@@ -453,10 +452,10 @@ get_offset( int window_width, int window_height, int image_width,
   command_encoder = [command_buffer renderCommandEncoderWithDescriptor:render_pass_descriptor];
   slot_framebuffer = slot ? &slot->framebuffer : NULL;
   if( command_encoder && pipeline_state && slot_framebuffer ) {
-    if( settings_current.full_screen ) {
+    if( video_policy & DisplayFullscreen ) {
       x_offset = get_offset( view.drawableSize.width, view.drawableSize.height,
                              slot_framebuffer->width, slot_framebuffer->height,
-                             &y_offset );
+                             !!( video_policy & DisplayPanorama ), &y_offset );
     }
     vertices.position = (vector_float4){ -1.0f, 1.0f, 1.0f, -1.0f };
     vertices.texture_coordinates = (vector_float4){
@@ -470,7 +469,7 @@ get_offset( int window_width, int window_height, int image_width,
     [command_encoder setRenderPipelineState:pipeline_state];
     [command_encoder setVertexBytes:&vertices length:sizeof( vertices ) atIndex:0];
     [command_encoder setFragmentTexture:slot->texture atIndex:0];
-    [command_encoder setFragmentSamplerState:bilinear_filtering_enabled ? linear_sampler : nearest_sampler
+    [command_encoder setFragmentSamplerState:( video_policy & DisplayBilinear ) ? linear_sampler : nearest_sampler
                                      atIndex:0];
     [command_encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
     [self drawOverlays:command_encoder];
@@ -556,7 +555,6 @@ get_offset( int window_width, int window_height, int image_width,
   accepting_framebuffers = [framebuffer_slots count] == DISPLAY_FRAMEBUFFER_SLOT_COUNT;
   [framebuffer_slot_lock unlock];
   if( !accepting_framebuffers ) [self removeFramebuffer];
-  bilinear_filtering_enabled = settings_current.bilinear_filter;
 }
 
 -(DisplayFramebuffer *) acquireFramebuffer
@@ -628,9 +626,11 @@ get_offset( int window_width, int window_height, int image_width,
   overlay_state = *state;
 }
 
--(void) setBilinearFilteringEnabled:(BOOL)enabled
+-(void) applyVideoPolicy:(DisplayVideoPolicy)policy
 {
-  bilinear_filtering_enabled = enabled;
+  if( video_policy == policy ) return;
+  video_policy = policy;
+  [self requestRedraw];
 }
 
 -(void) zoom:(id)sender

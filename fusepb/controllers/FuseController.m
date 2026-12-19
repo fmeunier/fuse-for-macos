@@ -595,7 +595,7 @@ error:
 {
   char *filename = NULL;
 
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     [[EmulationSessionController instance] pause];
 
     filename = cocoaui_openpanel_get_filename( @"Open Spectrum File", allFileTypes );
@@ -798,7 +798,7 @@ rzx_idle( RecordingState state )
 {
   char *filename = NULL;
 
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     [[EmulationSessionController instance] pause];
 
     filename = cocoaui_savepanel_get_filename( @"Save Snapshot As", @[@"szx", @"z80", @"sna"] );
@@ -1066,7 +1066,7 @@ save_as_exit:
 
 - (IBAction)help:(id)sender
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     [NSApp showHelp:self];
   }
   [self releaseCmdKeys:@"?" withCode:QZ_SLASH];
@@ -1086,7 +1086,7 @@ save_as_exit:
 
 - (IBAction)showRollbackPane:(id)sender
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     if( !rollbackController ) {
       rollbackController = [[RollbackController alloc] init];
     }
@@ -1096,7 +1096,7 @@ save_as_exit:
 
 - (IBAction)showTapeBrowserPane:(id)sender
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     if( !tapeBrowserController ) {
       tapeBrowserController = [[TapeBrowserController alloc] init];
     }
@@ -1106,20 +1106,18 @@ save_as_exit:
 
 - (IBAction)showKeyboardPane:(id)sender
 {
-  if( !settings_current.full_screen ) {
-    if( !settings_current.full_screen ) {
-      if( !keyboardController ) {
-        keyboardController = [[KeyboardController alloc] init];
-      }
-      [keyboardController showCloseWindow:self];
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
+    if( !keyboardController ) {
+      keyboardController = [[KeyboardController alloc] init];
     }
+    [keyboardController showCloseWindow:self];
   }
   [self releaseCmdKeys:@"k" withCode:QZ_k];
 }
 
 - (IBAction)showLoadBinaryPane:(id)sender
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     if( !loadBinaryController ) {
       loadBinaryController = [[LoadBinaryController alloc] init];
     }
@@ -1130,7 +1128,7 @@ save_as_exit:
 
 - (IBAction)showSaveBinaryPane:(id)sender
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     if( !saveBinaryController ) {
       saveBinaryController = [[SaveBinaryController alloc] init];
     }
@@ -1140,7 +1138,7 @@ save_as_exit:
 
 - (IBAction)showPokeFinderPane:(id)sender
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     if( !pokeFinderController ) {
       pokeFinderController = [[PokeFinderController alloc] init];
     }
@@ -1150,7 +1148,7 @@ save_as_exit:
 
 - (IBAction)showPokeMemoryPane:(id)sender
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     if( !pokeMemoryController ) {
       pokeMemoryController = [[PokeMemoryController alloc] init];
     }
@@ -1160,17 +1158,17 @@ save_as_exit:
 
 - (IBAction)showMemoryBrowserPane:(id)sender
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     if( !memoryBrowserController ) {
       memoryBrowserController = [[MemoryBrowserController alloc] init];
     }
+    [memoryBrowserController showWindow:self];
   }
-  [memoryBrowserController showWindow:self];
 }
 
 - (IBAction)showPreferencesPane:(id)sender;
 {
-  if( !settings_current.full_screen ) {
+  if( ![[EmulationSessionController instance] isFullscreen] ) {
     if( !preferencesController ) {
       preferencesController = [[PreferencesController alloc] init];
     }

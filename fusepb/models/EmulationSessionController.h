@@ -41,6 +41,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
   NSUInteger acquisitionButton;
   id <DisplayPresenting> display_presenter;
   DisplayOverlayState overlay_state;
+  DisplayVideoPolicy videoPolicy;
 }
 
 +(EmulationSessionController *) instance;
@@ -112,6 +113,9 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(NSNumber *) performLoggingCommand:(LoggingCommand)command path:(NSString *)path;
 -(void) settingsResetDefaults;
 -(void) fullscreen;
+-(BOOL) isFullscreen;
+-(void) setWindowFullscreen:(BOOL)fullscreen;
+-(void) applyVideoSettings:(NSNumber *)settings;
 -(void) toggleKeyboardOption:(NSString *)key;
 
 -(RecordingState) recordingState;

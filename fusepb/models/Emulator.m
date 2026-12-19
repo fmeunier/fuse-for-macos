@@ -24,6 +24,7 @@
 #include <config.h>
 #include <stdatomic.h>
 
+#import "CAMachines.h"
 #import "EmulationSessionController.h"
 #import "Emulator.h"
 #import "DebuggerController.h"
@@ -321,6 +322,45 @@ cocoa_invalidate_disk_menus( void )
   return instance;
 }
 
+/* Deliver a value before the first framebuffer, and again only after an
+   accepted edit. Never round-trip to the worker from a Metal draw. */
+static void
+publish_video_settings( const settings_info *settings )
+{
+  DisplayVideoPolicy policy = 0;
+  if( settings->full_screen_panorama ) policy |= DisplayPanorama;
+  if( settings->statusbar ) policy |= DisplayStatusBar;
+  if( settings->bilinear_filter ) policy |= DisplayBilinear;
+  emulation_session_perform_on_main_thread( [EmulationSessionController instance],
+    @selector(applyVideoSettings:), @(policy), NO );
+}
+
+-(oneway void) mirrorFullscreen:(BOOL)fullscreen
+{
+  /* Only the legacy Cocoa diagnostic path still needs this flag. */
+  if( !fuse_exiting && !machineFailure && settings_current_is_owned() )
+    settings_current.full_screen = fullscreen;
+}
+
+/* 1.10.2 registers the catalogue during preparation and frees it on
+   shutdown. Only the owner visits the core records. Publish once, in
+   registration order, before any startup chooser can open Settings. */
+static void
+publish_machine_catalogue( void )
+{
+  NSMutableArray *models = [NSMutableArray arrayWithCapacity:machine_count];
+  for( int i = 0; i < machine_count; i++ ) {
+    const fuse_machine_info *info = machine_types[i];
+    Machine *model = [[Machine alloc] initWithIdentifier:@(info->id)
+      name:@(libspectrum_machine_name( info->machine )) type:info->machine
+      timex:!!info->timex capabilities:info->capabilities index:i];
+    [models addObject:model];
+    [model release];
+  }
+  emulation_session_perform_on_main_thread( [Machine class], @selector(installCatalogue:),
+                                            [NSArray arrayWithArray:models], YES );
+}
+
 /* connectWithPorts: keeps the provider and resource path alive through shutdown. */
 - (BOOL)prepareHostWithProvider:(cocoa_rom_provider *)provider
 {
@@ -358,8 +398,12 @@ cocoa_invalidate_disk_menus( void )
   cocoa_startup_actions actions = cocoa_extract_startup_actions( &host );
   cocoa_startup_dispatch startup = { &actions, host.embed_snapshot, { 0 } };
   BOOL prompt = host.joy_prompt;
+  /* A previous session's window state is not a request to enter full screen. */
+  host.full_screen = 0;
+  publish_video_settings( &host );
   BOOL ready = cocoa_prepare_host( &host, &resources, hostDiagnostics ) == FUSE_INIT_READY;
   settings_free( &host );
+  if( ready ) publish_machine_catalogue();
   for( int i = first; ready && i < ac; i++ )
     ready = cocoa_stage_launch_file( &actions, av[i] ) == FUSE_HOST_OPERATION_OK;
   if( ready ) {
@@ -921,7 +965,9 @@ static const size_t pokeLocationLimit = 20;
   if( fuse_exiting || machineFailure || decisionPending || pendingSettings.candidate || !machine_current )
     return nil;
   return @{ @"id": @(machine_current->id), @"type": @(machine_current->machine),
-            @"capabilities": @(machine_current->capabilities) };
+            @"capabilities": @(machine_current->capabilities),
+            @"processorSpeed": @(machine_current->timings.processor_speed),
+            @"tstatesPerFrame": @(machine_current->timings.tstates_per_frame) };
 }
 
 -(bycopy NSDictionary *) settingsSnapshot
@@ -939,12 +985,12 @@ static const size_t pokeLocationLimit = 20;
 static void
 apply_adapter_edits( NSDictionary *edits )
 {
-  int old_bilinear = settings_current.bilinear_filter;
   cocoa_merge_adapter_values( &settings_current, edits );
+  if( edits[@"bilinear"] || edits[@"statusbar"] || edits[@"fullscreenpanorama"] )
+    publish_video_settings( &settings_current );
   display_refresh_all();
   const char *mode = settings_current.start_scaler_mode;
-  if( ( mode && current_scaler != scaler_get_type( mode ) && !scaler_select_id( mode ) ) ||
-      old_bilinear != settings_current.bilinear_filter )
+  if( mode && current_scaler != scaler_get_type( mode ) && !scaler_select_id( mode ) )
     uidisplay_hotswap_gfx_mode();
   if( edits[@"joy1num"] || edits[@"joy2num"] ) {
     /* Reopen the selected devices, not Fuse's module registrations. */

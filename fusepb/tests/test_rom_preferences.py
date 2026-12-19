@@ -67,29 +67,24 @@ def mapping_harness(generated):
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
-typedef NSInteger libspectrum_machine;
-static const NSUInteger machine_count = 32;
-static libspectrum_machine machine_get_type(const char *name) {
-  static NSMutableArray *names;
-  if (!names) names = [NSMutableArray new];
-  NSString *value = @(name);
-  if (![names containsObject:value]) [names addObject:value];
-  return [names indexOfObject:value];
-}
-static int machine_get_index(libspectrum_machine type) { return (int)type; }
-@interface Machine : NSObject { libspectrum_machine type; }
-+ (Machine *)machineForType:(libspectrum_machine)value;
-- (libspectrum_machine)machineType;
+@interface Machine : NSObject
+@property(readonly) NSString *identifier;
+@property(readonly) NSUInteger catalogueIndex;
++ (Machine *)machineForIdentifier:(NSString *)identifier;
 - (NSString *)machineName;
 @end
 @implementation Machine
-+ (Machine *)machineForType:(libspectrum_machine)value {
++ (Machine *)machineForIdentifier:(NSString *)identifier {
+  static NSMutableArray *names;
+  if (!names) names = [NSMutableArray new];
+  if (![names containsObject:identifier]) [names addObject:identifier];
   Machine *machine = [[[self alloc] init] autorelease];
-  machine->type = value;
+  machine->_identifier = identifier;
+  /* Distinct from the generator's alphabetical order. */
+  machine->_catalogueIndex = 14 - [names indexOfObject:identifier];
   return machine;
 }
-- (libspectrum_machine)machineType { return type; }
-- (NSString *)machineName { return @"Machine"; }
+- (NSString *)machineName { return _identifier; }
 @end
 typedef struct {
 ''' + declarations + r'''
@@ -111,6 +106,9 @@ int main(void) {
     settings_info settings = {0};
     NSMutableArray *rows = settings_set_rom_array(&settings);
     assert([rows count] == 26);
+    for (NSUInteger i = 0; i < 15; i++) {
+      assert([rows[i][@"machine"] catalogueIndex] == i);
+    }
     NSArray *devices = @[@"beta128", @"didaktik80", @"disciple", @"interface1",
                          @"multiface1", @"multiface128", @"multiface3", @"opus",
                          @"plusd", @"uspeech", @"usource"];

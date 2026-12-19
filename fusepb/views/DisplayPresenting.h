@@ -13,6 +13,14 @@
 
 #include "DisplayOverlayState.h"
 
+/* AppKit owns the window bit. The worker supplies the other three flags. */
+typedef NS_OPTIONS( NSUInteger, DisplayVideoPolicy ) {
+  DisplayFullscreen = 1 << 0,
+  DisplayPanorama = 1 << 1,
+  DisplayStatusBar = 1 << 2,
+  DisplayBilinear = 1 << 3
+};
+
 @protocol DisplayPresenting <NSObject>
 
 /* DisplayHostView starts the selected presenter; the session stops it
@@ -26,7 +34,7 @@
 -(void) removeFramebuffer;
 -(void) requestRedraw;
 -(void) applyOverlayState:(const DisplayOverlayState *)state;
--(void) setBilinearFilteringEnabled:(BOOL)enabled;
+-(void) applyVideoPolicy:(DisplayVideoPolicy)policy;
 -(void) zoom:(id)sender;
 
 /* DisplayHostView owns the window and forwards renderer-relevant changes. */

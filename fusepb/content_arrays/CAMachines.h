@@ -31,12 +31,21 @@
     int type;
 }
 
-+ (NSArray *)allMachines;
-+ (id)machineWithName:(NSString *)aTitle andType:(int)aValue;
+/* Immutable registered metadata, independent of the active machine. */
+- (instancetype)initWithIdentifier:(NSString *)identifier name:(NSString *)label
+                              type:(int)machineType timex:(BOOL)timex
+                      capabilities:(int)capabilities index:(NSUInteger)index;
++ (void)installCatalogue:(NSArray<Machine *> *)catalogue;
++ (NSArray<Machine *> *)allMachines;
++ (Machine *)machineForIdentifier:(NSString *)identifier;
 + (Machine *)machineForName:(NSString *)theName;
 + (Machine *)machineForType:(int)theType;
-@property (copy,getter=machineName,setter=setMachineName:) NSString *name;
-@property (getter=machineType,setter=setMachineType:) int type;
+@property (readonly, getter=machineName) NSString *name;
+@property (readonly, getter=machineType) int type;
+@property (readonly) NSString *identifier;
+@property (readonly) BOOL timex;
+@property (readonly) int capabilities;
+@property (readonly) NSUInteger catalogueIndex;
 
 - (id)copyWithZone:(NSZone *)zone;
 - (id)valueForUndefinedKey:(NSString *)key;

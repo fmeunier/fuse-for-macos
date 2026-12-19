@@ -26,6 +26,8 @@
 @interface EmulationSessionController : NSObject
 + (instancetype)instance;
 - (void)pause;
+- (BOOL)isFullscreen;
+- (NSDictionary *)settingsSnapshot;
 @end
 
 /* Only linked into the isolated test app. State belongs to the main thread. */
@@ -34,7 +36,7 @@ static enum {
 } phase;
 static __weak NSWindow *display;
 static __weak NSView *presenter;
-static NSUInteger lastDrawn, pausedPublication;
+static NSUInteger lastDrawn, pausedPublication, windowPolicy;
 static CGSize windowSize;
 static void (*trackDraw)(id, SEL, id, id, id, NSUInteger);
 
@@ -73,6 +75,11 @@ observe_draw( id view, SEL selector, id buffer, id<CAMetalDrawable> drawable,
       dispatch_async( dispatch_get_main_queue(), ^{
         if( phase != ( full ? WAIT_FULL : WAIT_WINDOW ) ) return;
         assert( publication == pausedPublication );
+        EmulationSessionController *session = [EmulationSessionController instance];
+        assert( session.isFullscreen == full );
+        assert( [[session settingsSnapshot][@"fullscreen"] isEqual:@(full)] );
+        NSUInteger policy = [[presenter valueForKey:@"video_policy"] unsignedIntegerValue];
+        assert( ( policy != windowPolicy ) == full );
         assert( !!( display.styleMask & NSWindowStyleMaskFullScreen ) == full );
         if( !full ) assert( CGSizeEqualToSize( size, windowSize ) );
         fprintf( stderr, "fullscreen: presented %s %.0fx%.0f publication %lu\n",
@@ -113,6 +120,7 @@ observe_draw( id view, SEL selector, id buffer, id<CAMetalDrawable> drawable,
       [[EmulationSessionController instance] pause];
       /* Pause is synchronous: publication is now stable, even if the latest
          frame is still waiting for its first draw. */
+      windowPolicy = [[presenter valueForKey:@"video_policy"] unsignedIntegerValue];
       pausedPublication = [[presenter valueForKey:@"publication"] unsignedIntegerValue];
       assert( pausedPublication );
       fprintf( stderr, "fullscreen: paused publication %lu\n", pausedPublication );

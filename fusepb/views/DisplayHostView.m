@@ -15,7 +15,6 @@
 #import "FuseController.h"
 
 #include "input.h"
-#include "settings.h"
 #include "ui/cocoa/cocoaui.h"
 
 #define QZ_f 0x03
@@ -120,9 +119,9 @@ typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
   [display_presenter applyOverlayState:state];
 }
 
--(void) setBilinearFilteringEnabled:(BOOL)enabled
+-(void) applyVideoPolicy:(DisplayVideoPolicy)policy
 {
-  [display_presenter setBilinearFilteringEnabled:enabled];
+  [display_presenter applyVideoPolicy:policy];
 }
 
 -(void) performFullscreen
@@ -148,8 +147,7 @@ typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
 
 -(void) windowWillEnterFullScreen:(NSNotification *)notification
 {
-  settings_current.full_screen = 1;
-  [[EmulationSessionController instance] enterFullscreenMouse];
+  [[EmulationSessionController instance] setWindowFullscreen:YES];
 }
 
 -(void) requestRedraw
@@ -169,21 +167,30 @@ typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
 
 -(void) windowWillExitFullScreen:(NSNotification *)notification
 {
-  settings_current.full_screen = 0;
-  [[EmulationSessionController instance] releaseMouse];
+  [[EmulationSessionController instance] setWindowFullscreen:NO];
+}
+
+-(void) windowDidFailToEnterFullScreen:(NSWindow *)window
+{
+  [[EmulationSessionController instance] setWindowFullscreen:NO];
+}
+
+-(void) windowDidFailToExitFullScreen:(NSWindow *)window
+{
+  [[EmulationSessionController instance] setWindowFullscreen:YES];
 }
 
 -(BOOL) validateMenuItem:(NSMenuItem *)menu_item
 {
   if( [menu_item action] == @selector(zoom:) )
-    return !settings_current.full_screen;
+    return ![[EmulationSessionController instance] isFullscreen];
 
   return YES;
 }
 
 -(IBAction) zoom:(id)sender
 {
-  if( settings_current.full_screen ) return;
+  if( [[EmulationSessionController instance] isFullscreen] ) return;
 
   [display_presenter zoom:sender];
 }
@@ -240,7 +247,7 @@ typedef NS_ENUM( NSUInteger, DisplayStartupState ) {
 
 -(void) keyDown:(NSEvent *)event
 {
-  if( settings_current.full_screen &&
+  if( [[EmulationSessionController instance] isFullscreen] &&
       [[event charactersIgnoringModifiers] length] &&
       [[event charactersIgnoringModifiers] characterAtIndex:0] == 27 ) {
     [self fullscreen:nil];

@@ -51,7 +51,6 @@
 #include "settings.h"
 #include "settings_cocoa.h"
 #include "sound.h"
-#include "machine.h"
 #include "utils.h"
 #include "ui.h"
 
@@ -234,23 +233,7 @@ cocoa_machine_names( void )
 NSArray *
 cocoa_machine_ids( void )
 {
-  NSArray *machines;
-  NSMutableArray *machine_ids;
-  NSEnumerator *enumerator;
-  Machine *machine;
-
-  machines = [Machine allMachines];
-  machine_ids = [NSMutableArray arrayWithCapacity:[machines count]];
-  enumerator = [machines objectEnumerator];
-
-  while( ( machine = [enumerator nextObject] ) ) {
-    const char *machine_id;
-
-    machine_id = machine_get_id( [machine machineType] );
-    [machine_ids addObject:machine_id ? @(machine_id) : @""];
-  }
-
-  return machine_ids;
+  return [[Machine allMachines] valueForKey:@"identifier"];
 }
 
 NSString *cocoa_rom_row_machine_id( NSDictionary *row );
@@ -259,8 +242,7 @@ NSString *
 cocoa_rom_row_machine_id( NSDictionary *row )
 {
   Machine *machine = [row objectForKey:@"machine"];
-  const char *identifier = machine ? machine_get_id( [machine machineType] ) : NULL;
-  return identifier ? @(identifier) : nil;
+  return machine.identifier;
 }
 
 BOOL cocoa_machine_rom_file_exists( const char *filename );
@@ -287,8 +269,7 @@ cocoa_machine_rom_file_exists( const char *filename )
 BOOL
 cocoa_video_machine_is_timex_enabled( const char *machine )
 {
-  fuse_machine_info *machine_info = machine_get_machine_info( machine );
-  return machine_info && machine_info->timex ? YES : NO;
+  return machine && [Machine machineForIdentifier:@(machine)].timex;
 }
 
 @implementation PreferencesController
