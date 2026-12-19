@@ -76,6 +76,10 @@ final class PreferencesRootContainerView: NSView {
     }
   }
 
+  @objc func refreshROMSelection() {
+    romModel.refreshSelection()
+  }
+
   @objc(selectPaneWithIdentifier:)
   func selectPane(withIdentifier identifier: NSString) {
     selectedPane = PreferencesPaneIdentifier(rawValue: identifier as String) ?? .general
@@ -151,7 +155,7 @@ final class PreferencesRootContainerView: NSView {
       paneView = romPreferencesPane(
         model: romModel,
         chooseROM: { [weak self] tag in
-          self?.sendAction("chooseROMFile:", tag: tag, refreshROMSelection: true)
+          self?.sendAction("chooseROMFile:", tag: tag)
         },
         resetROM: { [weak self] tag in
           self?.sendAction("resetROMFile:", tag: tag, refreshROMSelection: true)

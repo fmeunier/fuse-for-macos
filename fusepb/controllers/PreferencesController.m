@@ -64,6 +64,7 @@
           machineRomsController:(NSArrayController *)machineRomsController
                      draftStore:(NSUserDefaults *)store;
 - (void)endEditingSession;
+- (void)refreshROMSelection;
 - (void)selectPaneWithIdentifier:(NSString *)identifier;
 - (NSSize)preferredPaneSize;
 - (void)schedulePeripheralsWarmup;
@@ -584,33 +585,16 @@ cocoa_video_machine_is_timex_enabled( const char *machine )
 
 - (IBAction)chooseFile:(id)sender
 {
-  NSUserDefaults *defaults = draft.store;
-
-  char buffer[PATH_MAX+1];
-  NSSavePanel *sPanel = [NSSavePanel savePanel];
-
-  switch( [sender tag] ) {
-  case 0:	/* graphic */
-    [sPanel setAllowedContentTypes:@[UTTypeImage]];
-    break;
-  case 1:	/* text */
-    [sPanel setAllowedContentTypes:@[UTTypePlainText]];
-    break;
-  }
-
-  if( [sPanel runModal] == NSModalResponseOK ) {
-    NSString *oFile = [[sPanel URL] path];
-    [oFile getFileSystemRepresentation:buffer maxLength:PATH_MAX];
-
-    switch( [sender tag] ) {
-    case 0:	/* graphic */
-      [defaults setObject:@(buffer) forKey:@"graphicsfile"];
-      break;
-    case 1:	/* text */
-      [defaults setObject:@(buffer) forKey:@"textfile"];
-      break;
-    }
-  }
+  NSUserDefaults *store = draft.store;
+  NSInteger tag = [sender tag];
+  if( !store || self.window.attachedSheet || ( tag != 0 && tag != 1 ) ) return;
+  NSString *key = tag == 0 ? @"graphicsfile" : @"textfile";
+  NSSavePanel *panel = [NSSavePanel savePanel];
+  panel.allowedContentTypes = @[ tag == 0 ? UTTypeImage : UTTypePlainText ];
+  [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+    if( response == NSModalResponseOK && draft.store == store && panel.URL.path )
+      [store setObject:panel.URL.path forKey:key];
+  }];
 }
 
 - (IBAction)setup:(id)sender
@@ -630,36 +614,21 @@ cocoa_video_machine_is_timex_enabled( const char *machine )
 
 - (IBAction)chooseROMFile:(id)sender
 {
-  char buffer[PATH_MAX+1];
-  NSOpenPanel *oPanel = [NSOpenPanel openPanel];
-  NSString *romString;
+  NSInteger tag = [sender tag];
+  NSMutableDictionary *row = machineRomsController.selectedObjects.firstObject;
+  NSUserDefaults *store = draft.store;
+  if( !store || !row || self.window.attachedSheet || tag < 0 || tag > 3 ) return;
 
-  [oPanel setAllowedFileTypes:@[@"rom", @"ROM"]];
-  if( [oPanel runModal] == NSModalResponseOK ) {
-    NSString *key = NULL;
-    NSString *oFile = [[oPanel URL] path];
-    [oFile getFileSystemRepresentation:buffer maxLength:PATH_MAX];
-
-    romString = @(buffer);
-
-    switch( [sender tag] ) {
-    case 0:
-      key = @"rom0";
-      break;
-    case 1:
-      key = @"rom1";
-      break;
-    case 2:
-      key = @"rom2";
-      break;
-    case 3:
-      key = @"rom3";
-      break;
-    }
-
-    /* Update underlying model */
-    [[machineRomsController selection] setValue:romString forKey:key];
-  }
+  /* Settings is already application-modal. Attach the chooser to it and
+     apply only to the row and draft that initiated this request. */
+  NSString *key = [NSString stringWithFormat:@"rom%ld", (long)tag];
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  panel.allowedContentTypes = @[ [UTType typeWithFilenameExtension:@"rom"] ];
+  [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+    if( response != NSModalResponseOK || draft.store != store || !panel.URL.path ) return;
+    row[key] = panel.URL.path;
+    [preferencesRootContainerView refreshROMSelection];
+  }];
 }
 
 - (IBAction)resetROMFile:(id)sender

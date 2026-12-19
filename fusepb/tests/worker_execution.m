@@ -15,6 +15,8 @@ extern int fuse_host_add_custom_pok_trainer( size_t bank, size_t address, int va
 
 @interface PreferencesController : NSWindowController
 - (void)selectPrefPanel:(NSToolbarItem *)item;
+- (void)chooseROMFile:(id)sender;
+- (void)chooseFile:(id)sender;
 @end
 @interface JoystickConfigurationContainerView : NSView
 - (NSDictionary *)defaultsValues;
@@ -231,6 +233,50 @@ answer_settings_alert( NSAlert *alert, SEL selector )
 }
 
 static void
+check_settings_choosers( PreferencesController *prefs )
+{
+  [NSApp activateIgnoringOtherApps:YES];
+  for( int rom = 1; rom >= 0; rom-- ) {
+    __block int stage = 0;
+    __block NSString *original;
+    __block NSDictionary *row;
+    NSTimer *test = [NSTimer timerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer) {
+      NSWindow *window = prefs.window;
+      NSUserDefaults *store = [prefs valueForKeyPath:@"draft.store"];
+      if( !stage ) {
+        [prefs selectPrefPanel:window.toolbar.items[rom ? 5 : 2]];
+        NSArrayController *rows = [prefs valueForKey:@"machineRomsController"];
+        [rows setSelectionIndex:0];
+        row = rows.selectedObjects.firstObject;
+        assert( row );
+        original = rom ? row[@"rom0"] : [store stringForKey:@"graphicsfile"];
+        NSButton *sender = [[NSButton alloc] init];
+        sender.tag = 0;
+        stage = 1;
+        if( rom ) [prefs chooseROMFile:sender];
+        else [prefs chooseFile:sender];
+      } else if( stage == 1 ) {
+        NSSavePanel *sheet = (NSSavePanel *)window.attachedSheet;
+        if( !sheet.visible || !sheet.keyWindow ) return;
+        assert( sheet.sheetParent == window && [sheet isKindOfClass:NSSavePanel.class] );
+        assert( [sheet isKindOfClass:NSOpenPanel.class] == rom );
+        stage = 2;
+        [sheet cancel:nil];
+      } else if( !window.attachedSheet && window.keyWindow ) {
+        NSString *value = rom ? row[@"rom0"] : [store stringForKey:@"graphicsfile"];
+        assert( value == original || [value isEqual:original] );
+        [timer invalidate];
+        [window performClose:nil];
+      }
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:test forMode:NSModalPanelRunLoopMode];
+    [prefs showWindow:nil];
+    assert( stage == 2 && !test.valid );
+  }
+  fprintf( stderr, "execution: Settings ROM and printer sheets cancelled without edits\n" );
+}
+
+static void
 select_machine( NSString *name )
 {
   static PreferencesController *prefs;
@@ -240,6 +286,7 @@ select_machine( NSString *name )
   IMP originalAlert = method_setImplementation( alert, (IMP)answer_settings_alert );
   questions = 0;
   if( phase == 1 ) {
+    if( !audio ) check_settings_choosers( prefs );
     approveChange = NO;
     NSString *original = [shared stringForKey:@"machine"];
     NSInteger speed = [shared integerForKey:@"speed"];
