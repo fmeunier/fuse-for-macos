@@ -46,7 +46,6 @@
 #include "keyboard.h"
 #include "keystate.h"
 #include "machine.h"
-#include "menu.h"
 #include "ui/cocoa/cocoaui.h"
 #include "peripherals/joystick.h"
 #include "rzx.h"
@@ -577,6 +576,9 @@ publish_machine_catalogue( void )
   g_hash_table_destroy( unicode_keysyms_hash );
   g_hash_table_destroy( recreated_keysyms_hash );
   reset_keystate();
+  [quitPreferences release];
+  quitPreferences = nil;
+  pendingQuitID = 0;
   [pendingDocuments release];
   pendingDocuments = nil;
   [movieChooser release];
@@ -1432,18 +1434,77 @@ apply_adapter_edits( NSDictionary *edits )
   if( [self canPerformPausedOperation] ) fuse_host_nmi();
 }
 
--(int) checkMediaChanged
+/* Quit owns its entire chain. A cancelled later question does not undo
+   earlier ejects, but it must discard the pre-quit preference snapshot. */
+-(BOOL) finishQuitStep:(fuse_host_operation_result)result request:(fuse_quit_request)request
 {
-  return decisionPending || menu_check_media_changed();
+  if( result == FUSE_HOST_OPERATION_NEEDS_DECISION ) {
+    decisionPending = YES;
+    pendingQuitID = request.id;
+    [self stopEmulationTimer];
+    BOOL confirm = settings_current.confirm_actions;
+    dispatch_async( dispatch_get_main_queue(), ^{
+      EmulationSessionController *session = [EmulationSessionController instance];
+      if( [session isStopping] ) return;
+      NSString *path = nil;
+      fuse_media_decision_choice choice = FUSE_MEDIA_DECISION_DISCARD;
+      if( confirm ) {
+        [session releaseMouse];
+        choice = cocoa_choose_quit_save( request, &path );
+      }
+      [session submitMediaDecision:^BOOL{
+        return [self answerQuit:request.id choice:choice path:path];
+      }];
+    } );
+    return NO;
+  }
+
+  pendingQuitID = 0;
+  BOOL committed = result == FUSE_HOST_OPERATION_READY_TO_SHUT_DOWN;
+  if( committed ) {
+    [exitPreferences release];
+    exitPreferences = quitPreferences;
+  } else {
+    [quitPreferences release];
+    cocoa_invalidate_disk_menus();
+    tapeDirty = YES;
+  }
+  quitPreferences = nil;
+  dispatch_async( dispatch_get_main_queue(), ^{
+    [[EmulationSessionController instance] completeCloseCheck:committed];
+  } );
+  return YES;
+}
+
+-(BOOL) answerQuit:(uint64_t)identifier choice:(fuse_media_decision_choice)choice path:(NSString *)path
+{
+  if( !decisionPending || !identifier || pendingQuitID != identifier || fuse_exiting || machineFailure )
+    return NO;
+  fuse_quit_request next;
+  fuse_host_operation_result result = fuse_host_answer_quit( identifier, choice,
+                                                            path.fileSystemRepresentation, &next );
+  if( result == FUSE_HOST_OPERATION_BUSY || result == FUSE_HOST_OPERATION_INVALID_ARGUMENT ) return NO;
+  if( path && choice == FUSE_MEDIA_DECISION_SAVE &&
+      ( result == FUSE_HOST_OPERATION_NEEDS_DECISION || result == FUSE_HOST_OPERATION_READY_TO_SHUT_DOWN ) )
+    publish_media_recent( path );
+  return [self finishQuitStep:result request:next];
 }
 
 -(void) checkMediaChangedForClose
 {
-  BOOL may_close = ![self checkMediaChanged];
-
-  dispatch_async( dispatch_get_main_queue(), ^{
-    [[EmulationSessionController instance] completeCloseCheck:may_close];
-  });
+  if( pendingQuitID || fuse_exiting || machineFailure ) return;
+  if( decisionPending || pendingSettings.candidate ) {
+    dispatch_async( dispatch_get_main_queue(), ^{
+      [[EmulationSessionController instance] completeCloseCheck:NO];
+    } );
+    return;
+  }
+  /* Host readback is refused both during a quit question and after the
+     final answer. Keep this copy provisional until READY_TO_SHUT_DOWN. */
+  quitPreferences = [[self exitPreferenceSnapshot] retain];
+  fuse_quit_request request;
+  fuse_host_operation_result result = fuse_host_request_quit( &request );
+  [self finishQuitStep:result request:request];
 }
 
 -(void) changeDisk:(int)slot filename:(const char *)filename eject:(BOOL)eject

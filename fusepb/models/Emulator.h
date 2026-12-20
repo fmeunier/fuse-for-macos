@@ -63,6 +63,8 @@ BOOL cocoa_capture_machine_error( const char *message );
   NSMutableArray *hostDiagnostics;
   void (^receiveDiagnostics)(NSArray *);
   NSDictionary *exitPreferences;
+  NSDictionary *quitPreferences;
+  uint64_t pendingQuitID;
   NSMutableSet *temporaryLaunchKeys;
   NSTimer* timer;
   CFAbsoluteTime time;
@@ -131,7 +133,6 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(bycopy NSDictionary *) answerSettings:(unsigned long)generation approve:(BOOL)approve;
 -(int) resetMachineHard:(BOOL)hard;
 -(void) nmi;
--(int) checkMediaChanged;
 -(void) checkMediaChangedForClose;
 
 -(void) diskInsertNew:(int)which;

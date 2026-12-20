@@ -61,6 +61,48 @@ cocoa_choose_media_save( NSString *message, BOOL closing, NSString *title,
   return FUSE_MEDIA_DECISION_SAVE;
 }
 
+/* Quit blocks further host queries. Use only the copied request on AppKit. */
+static inline fuse_media_decision_choice
+cocoa_choose_quit_save( fuse_quit_request request, NSString **path )
+{
+  NSString *message, *title = nil;
+  NSArray *types = nil;
+  switch( request.media ) {
+  case FUSE_QUIT_TAPE:
+    message = @"Save changes to the current tape?";
+    title = @"Write Tape As";
+    types = @[ @"tzx", @"tap", @"pzx", @"csw" ];
+    break;
+  case FUSE_QUIT_FLOPPY:
+    message = [NSString stringWithFormat:@"Save changes to the disk in drive %c?", 'A' + request.slot];
+    title = @"Write Disk As";
+    if( !request.has_save_target ) types = cocoa_disk_save_types( request.controller );
+    break;
+  case FUSE_QUIT_MICRODRIVE:
+    message = [NSString stringWithFormat:@"Save changes to Microdrive %d?", request.slot + 1];
+    title = [NSString stringWithFormat:@"Write Microdrive Cartridge %d As", request.slot + 1];
+    if( !request.has_save_target ) types = @[ @"mdr" ];
+    break;
+  case FUSE_QUIT_MASS_STORAGE: {
+    NSString *device;
+    switch( request.mass_storage_controller ) {
+    case PERIPH_TYPE_SIMPLEIDE: device = @"Simple 8-bit IDE"; break;
+    case PERIPH_TYPE_ZXATASP: device = @"ZXATASP"; break;
+    case PERIPH_TYPE_DIVIDE: device = @"DivIDE"; break;
+    case PERIPH_TYPE_ZXCF: device = @"ZXCF"; break;
+    case PERIPH_TYPE_DIVMMC: device = @"DivMMC"; break;
+    case PERIPH_TYPE_ZXMMC: device = @"ZXMMC"; break;
+    default: return FUSE_MEDIA_DECISION_CANCEL;
+    }
+    NSString *unit = request.mass_storage_unit == LIBSPECTRUM_IDE_SLAVE ? @" slave" : @"";
+    message = [NSString stringWithFormat:@"Commit changes to the %@%@ drive image?", device, unit];
+    break;
+  }
+  default: return FUSE_MEDIA_DECISION_CANCEL;
+  }
+  return cocoa_choose_media_save( message, YES, title, types, path );
+}
+
 /* Called on the worker. A disabled joystick prompt means None, not a
    cancelled snapshot. Still deliver asynchronously to avoid recursive turns. */
 static inline BOOL

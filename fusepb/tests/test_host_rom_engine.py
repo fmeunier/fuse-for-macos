@@ -32,6 +32,9 @@ def main():
                    'replay-cancel', 'replay-missing', 'replay-panel', 'replay-panel-cancel',
                    'replay-panel-quiet', 'replay-panel-quit', 'startup-actions', 'launch-path',
                    'document-empty', 'document-open',
+                   'quit-clean', 'quit-tape-save', 'quit-tape-panel', 'quit-tape-failure',
+                   'quit-tape-quiet', 'quit-disk-cancel', 'quit-mdr-save',
+                   'quit-divmmc-save', 'quit-zxmmc-save',
                    'interactive-open', 'interactive-cancel', 'interactive-quiet',
                    'interactive-movie', 'interactive-movie-cancel', 'interactive-movie-failure',
                    'interactive-movie-early-cancel', 'interactive-record', 'interactive-continue',
@@ -84,7 +87,7 @@ def main():
         if mode == 'multiface':
           override.write_bytes(bytes(8192))
           command.extend(['--multiface1', '--rom-multiface1=' + str(override)])
-        if not mode.startswith('autosave') and mode not in ('runtime-failure', 'reset-failure'):
+        if not mode.startswith(('autosave', 'quit-')) and mode not in ('runtime-failure', 'reset-failure'):
           command.append('--no-autosave-settings')
         if mode == 'launch-path':
           command.extend(['-m', '48', '--snapshot=overridden.szx',
@@ -106,12 +109,17 @@ def main():
           command.extend(['--playback=' + str(recording), '--record=' + env['FUSE_TEST_RECORDING']])
           if mode.startswith('replay-panel'):
             command.append('--no-joyprompt' if mode.endswith('-quiet') else '--joyprompt')
-        runtime_storage = mode.startswith(('swap-zxcf-', 'swap-divmmc-', 'swap-zxmmc-'))
+        runtime_storage = mode.startswith(('swap-zxcf-', 'swap-divmmc-', 'swap-zxmmc-',
+                                           'quit-divmmc-', 'quit-zxmmc-'))
+        if mode == 'quit-mdr-save':
+          override.write_bytes(bytes(8192))
+          command.append('--rominterfacei=' + str(override))
+          env['FUSE_TEST_SAVE'] = str(work / 'saved.mdr')
         if (mode.startswith(('dirty-', 'swap-tape-', 'swap-mdr-')) or
-            ((runtime_storage or mode.startswith('close-tape-')) and not mode.endswith('-quiet'))):
+            ((runtime_storage or mode.startswith(('close-tape-', 'quit-'))) and not mode.endswith('-quiet'))):
           command.remove('--no-confirm-actions')
           command.append('--confirm-actions')
-        if mode.startswith(('dirty-tape-', 'close-tape-', 'swap-tape-')):
+        if mode.startswith(('dirty-tape-', 'close-tape-', 'swap-tape-', 'quit-tape-', 'quit-disk-')):
           outgoing = work / 'previous.tap'
           outgoing.write_bytes(b'\x03\x00\xff\x23\xdc' * 2)
           target = work / 'saved.tap'
@@ -281,8 +289,10 @@ def main():
               raise RuntimeError('Expected a disk geometry diagnostic')
           elif saved.exists() != mode.endswith('-save') or (saved.exists() and not saved.stat().st_size):
             raise RuntimeError(f'{mode}: wrong outgoing save result')
-        if mode.startswith(('dirty-tape-', 'close-tape-', 'swap-tape-')):
-          if mode.endswith('-save'):
+        if mode == 'quit-mdr-save' and not Path(env['FUSE_TEST_SAVE']).stat().st_size:
+          raise RuntimeError('Empty Microdrive save')
+        if mode.startswith(('dirty-tape-', 'close-tape-', 'swap-tape-', 'quit-tape-', 'quit-disk-')):
+          if mode.endswith('-save') or mode == 'quit-disk-cancel':
             if target.read_bytes() != outgoing.read_bytes():
               raise RuntimeError('Saved tape does not match the outgoing blocks')
           elif target.exists():
@@ -298,11 +308,16 @@ def main():
           if outgoing.read_bytes() != image:
             raise RuntimeError(f'{mode}: unexpected outgoing HDF contents')
         speed = subprocess.check_output(['defaults', 'read', domain, 'speed'], text=True)
-        expected = '117' if mode.startswith('autosave') else '109'
-        if mode == 'autosave-breakpoint':
+        expected = '117' if mode.startswith(('autosave', 'quit-')) else '109'
+        if mode in ('autosave-breakpoint', 'quit-tape-panel', 'quit-tape-failure', 'quit-disk-cancel'):
           expected = '129'
         if speed.strip() != expected:
           raise RuntimeError(f'{mode}: unexpected saved speed')
+        if mode.startswith('quit-'):
+          # Each committed quit writes an entire preference projection.
+          subprocess.run(['defaults', 'delete', domain], check=True)
+          subprocess.run(['defaults', 'write', domain, 'machine', '-string', '128'], check=True)
+          subprocess.run(['defaults', 'write', domain, 'speed', '-int', '109'], check=True)
       rom = subprocess.check_output(['defaults', 'read', domain, 'rom480'], text=True)
       if rom.strip() != '48.rom':
         raise RuntimeError('Host slot name escaped into native preferences')

@@ -145,11 +145,12 @@ static unsigned panel_count, mapping_count, movie_panels;
 }
 @end
 
-static unsigned save_questions, merge_questions, close_panels;
+static unsigned save_questions, merge_questions, close_panels, cancelled_quits;
 static NSArray *previousRecents;
 static void check_runtime_change( Emulator *worker, const char *mode );
 
 @interface Emulator (RuntimeMediaProbe)
+- (BOOL)answerQuit:(uint64_t)identifier choice:(fuse_media_decision_choice)choice path:(NSString *)path;
 - (void)publishDiskMenusIfNeeded;
 - (BOOL)answerMedia:(fuse_media_decision_id)identifier question:(RuntimeMediaQuestion)kind
              choice:(fuse_media_decision_choice)choice path:(NSString *)path merge:(BOOL)merge;
@@ -160,6 +161,15 @@ answer_media( NSAlert *alert, SEL selector )
 {
   const char *mode = getenv( "FUSE_ROM_PROBE" );
   assert( [NSThread isMainThread] && strcmp( mode, "sides-quiet" ) );
+  if( !strncmp( mode, "quit-", 5 ) ) {
+    assert( [alert.informativeText containsString:@"close it"] );
+    NSString *subject = strstr( mode, "-divmmc" ) ? @"DivMMC" : strstr( mode, "-zxmmc" ) ? @"ZXMMC" :
+      strstr( mode, "-mdr" ) ? @"Microdrive 2" : strstr( mode, "-disk" ) && save_questions ? @"drive A" : @"current tape";
+    assert( [alert.messageText containsString:subject] && ++save_questions <= 3 );
+    if( cancelled_quits ) return NSAlertSecondButtonReturn;
+    if( save_questions == 2 ) return NSAlertThirdButtonReturn;
+    return NSAlertFirstButtonReturn;
+  }
   if( !strncmp( mode, "swap-", 5 ) ) {
     if( [alert.messageText containsString:@"merge both sides"] ) {
       assert( save_questions == 1 && !merge_questions++ );
@@ -235,7 +245,7 @@ answer_mapping( NSAlert *alert, SEL selector )
     int result = probe_host_rom_init( ac, av );
     assert( !result );
   } ) );
-  if( !strncmp( mode, "swap-", 5 ) || !strncmp( mode, "sides-", 6 ) ||
+  if( !strncmp( mode, "quit-", 5 ) || !strncmp( mode, "swap-", 5 ) || !strncmp( mode, "sides-", 6 ) ||
       !strncmp( mode, "dirty-", 6 ) || !strncmp( mode, "close-tape-", 11 ) ) {
     method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ), (IMP)answer_media );
     method_setImplementation( class_getInstanceMethod( FuseController.class, @selector(chooseMediaSavePath:types:) ),
@@ -243,7 +253,12 @@ answer_mapping( NSAlert *alert, SEL selector )
         assert( [NSThread isMainThread] && !strstr( mode, "-zxcf-" ) );
         if( strstr( mode, "-mdr-" ) ) assert( [types isEqual:@[ @"mdr" ]] );
         else if( strstr( mode, "-tape-" ) ) assert( [types containsObject:@"tap"] );
+        else if( strstr( mode, "quit-disk-" ) ) assert( [types containsObject:@"tap"] );
         else assert( [types isEqual:@[ @"dsk" ]] );
+        if( !strncmp( mode, "quit-", 5 ) ) {
+          assert( !close_panels++ );
+          return strstr( mode, "-panel" ) ? nil : @(getenv( "FUSE_TEST_SAVE" ));
+        }
         if( !strncmp( mode, "swap-", 5 ) ) {
           assert( !close_panels++ && strcmp( mode, "swap-disk-save" ) );
           if( strstr( mode, "-panel" ) ) return nil;
@@ -305,7 +320,16 @@ answer_mapping( NSAlert *alert, SEL selector )
         fprintf( stderr, "host-rom-engine: %s passed (quit while parked)\n", mode );
       }
       NSInteger speed = [NSUserDefaults.standardUserDefaults integerForKey:@"speed"];
-      NSInteger expected = !strncmp( mode, "autosave", 8 ) ? 117 : 109;
+      BOOL quit = !strncmp( mode, "quit-", 5 );
+      NSInteger expected = quit || !strncmp( mode, "autosave", 8 ) ? 117 : 109;
+      if( quit ) {
+        BOOL retry = strstr( mode, "-failure" ) || strstr( mode, "-panel" ) || strstr( mode, "-cancel" );
+        assert( cancelled_quits == retry );
+        if( retry ) expected = 129;
+        assert( save_questions == ( strstr( mode, "-quiet" ) || strstr( mode, "-clean" ) ? 0 :
+          strstr( mode, "-disk" ) ? 3 : retry ? 2 : 1 ) );
+        fprintf( stderr, "host-rom-engine: %s passed (committed quit)\n", mode );
+      }
       if( !strcmp( mode, "autosave-breakpoint" ) ) expected = 129;
       assert( speed == expected );
       fprintf( stderr, "host-lifecycle: %s terminated after delivery\n", mode );
@@ -441,6 +465,55 @@ prepare_dirty_mmc( BOOL zx )
 
 /* Observe the real reply delivery, including a fresh ID for a second
    question. Only alert and save-panel responses are supplied by the test. */
+static void
+check_quit( Emulator *worker, const char *mode )
+{
+  BOOL disk = !!strstr( mode, "-disk" );
+  if( disk || strstr( mode, "-zxmmc" ) )
+    assert( fuse_host_select_machine( "plus3" ) == FUSE_HOST_OPERATION_OK );
+  [worker pause];
+  if( disk || strstr( mode, "-tape" ) ) prepare_dirty_media( YES );
+  if( disk ) {
+    [worker diskInsertNew:0];
+    disk_drive_find( FUSE_DISK_CONTROLLER_PLUS3, 0 )->fdd->disk.dirty = 1;
+  } else if( strstr( mode, "-mdr" ) ) {
+    [worker if1MdrNew:1];
+    [worker if1MdrWriteProtect:1 inDrive:1];
+  } else if( strstr( mode, "mmc-" ) ) prepare_dirty_mmc( !!strstr( mode, "-zxmmc" ) );
+  [worker unpause];
+
+  Method method = class_getInstanceMethod( Emulator.class, @selector(resolveMediaDecision:) );
+  void (*resolve)(id, SEL, BOOL (^)(void)) = (void *)method_getImplementation( method );
+  method_setImplementation( method, imp_implementationWithBlock( ^(Emulator *owner, BOOL (^reply)(void)) {
+    uint64_t old = [[owner valueForKey:@"pendingQuitID"] unsignedLongLongValue];
+    assert( old && [owner valueForKey:@"quitPreferences"] && ![owner valueForKey:@"exitPreferences"] );
+    assert( ![owner runWorkerFrame:YES budget:0] );
+    assert( ![owner answerQuit:old + 1 choice:FUSE_MEDIA_DECISION_DISCARD path:nil] );
+    assert( ![owner answerQuit:old choice:FUSE_MEDIA_DECISION_CANCEL path:@"invalid"] );
+    resolve( owner, @selector(resolveMediaDecision:), reply );
+    uint64_t next = [[owner valueForKey:@"pendingQuitID"] unsignedLongLongValue];
+    if( next ) {
+      assert( disk && next != old && !reply() && ![owner runWorkerFrame:YES budget:0] );
+    } else if( !fuse_exiting ) {
+      assert( ![owner valueForKey:@"quitPreferences"] && ![owner valueForKey:@"exitPreferences"] );
+      assert( !reply() && !cancelled_quits++ );
+      if( disk ) {
+        assert( ![[owner tapeSnapshot][@"rows"] count] );
+        assert( disk_drive_find( FUSE_DISK_CONTROLLER_PLUS3, 0 )->fdd->disk.dirty );
+      } else assert( tape_modified );
+      assert( [owner runWorkerFrame:YES budget:0] );
+      settings_current.emulation_speed = 129;
+      dispatch_async( dispatch_get_main_queue(), ^{
+        assert( [NSUserDefaults.standardUserDefaults integerForKey:@"speed"] == 109 );
+        [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
+      } );
+    } else assert( [owner valueForKey:@"exitPreferences"] );
+  } ) );
+  dispatch_async( dispatch_get_main_queue(), ^{
+    [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
+  } );
+}
+
 static void
 check_interactive_open( Emulator *worker, const char *mode )
 {
@@ -1434,7 +1507,8 @@ probe_host_rom_init( int argc, char **argv )
   BOOL reset_failure = !strcmp( mode, "reset-failure" );
   BOOL terminal = !strcmp( mode, "runtime-failure" ) || reset_failure;
   BOOL breakpoint = strstr( mode, "-breakpoint" ) != NULL;
-  BOOL autosave = terminal || !strncmp( mode, "autosave", 8 );
+  BOOL quit = !strncmp( mode, "quit-", 5 );
+  BOOL autosave = terminal || quit || !strncmp( mode, "autosave", 8 );
   resource_path = ( missing || optional || saved || guarded || terminal ) ?
     NSFileManager.defaultManager.currentDirectoryPath : NSBundle.mainBundle.resourcePath;
   inbox = [NSMutableArray array];
@@ -1457,11 +1531,11 @@ probe_host_rom_init( int argc, char **argv )
   BOOL replacement = !strncmp( mode, "dirty-", 6 );
   BOOL closing = !strncmp( mode, "close-tape-", 11 );
   BOOL swapping = !strncmp( mode, "swap-", 5 );
-  assert( !!native.confirm_actions == ( ( swapping && !strstr( mode, "-quiet" ) ) || replacement ||
+  assert( !!native.confirm_actions == ( ( ( swapping || quit ) && !strstr( mode, "-quiet" ) ) || replacement ||
                                         ( closing && strcmp( mode, "close-tape-quiet" ) ) ||
                                         ( sides && strcmp( mode, "sides-quiet" ) ) ) );
   assert( native.emulation_speed == 117 );
-  BOOL mdr = !strcmp( mode, "mdr" ) || !strcmp( mode, "mdr-full" ) || !strncmp( mode, "swap-mdr-", 9 );
+  BOOL mdr = !strcmp( mode, "mdr" ) || !strcmp( mode, "mdr-full" ) || !strncmp( mode, "swap-mdr-", 9 ) || !strcmp( mode, "quit-mdr-save" );
   BOOL endpoints = !strncmp( mode, "endpoints", 9 );
   native.interface1 = optional || guarded || mdr || endpoints;
   BOOL fixture = !strcmp( mode, "snapshot-fixture" ) || !strcmp( mode, "external-fixture" );
@@ -1635,6 +1709,12 @@ probe_host_rom_init( int argc, char **argv )
       for( int i = 0; i < 5; i++ ) assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
       assert( fuse_host_stop_rzx() == FUSE_HOST_OPERATION_OK );
     }
+    if( quit ) {
+      cocoa_discard_startup_actions( &actions );
+      settings_free( &native );
+      check_quit( [Emulator instance], mode );
+      return 0;
+    }
     if( interactive ) {
       cocoa_discard_startup_actions( &actions );
       settings_free( &native );
@@ -1669,7 +1749,8 @@ probe_host_rom_init( int argc, char **argv )
           if( !clean ) {
             assert( ![worker answerMedia:identifier + 1 question:RuntimeTapeSave choice:FUSE_MEDIA_DECISION_DISCARD path:nil merge:NO] );
             assert( ![worker answerMedia:identifier question:RuntimeTapeSave choice:FUSE_MEDIA_DECISION_SAVE path:nil merge:NO] );
-            assert( [worker checkMediaChanged] && [worker tapeOpen:"missing.tap"] );
+            [worker checkMediaChangedForClose];
+            assert( ![worker valueForKey:@"quitPreferences"] && [worker tapeOpen:"missing.tap"] );
             assert( tape_modified && ![worker runWorkerFrame:YES budget:0] );
           }
           return NO;

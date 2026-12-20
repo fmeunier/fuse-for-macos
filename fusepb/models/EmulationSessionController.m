@@ -143,11 +143,12 @@ overlay_item_state( ui_statusbar_state state )
 
 -(void) checkMediaChangedForClose
 {
-  if( ![self isEmulatorRunning] || stop_requested || !emulator_run_loop )
-    return;
-
+  if( ![self isEmulatorRunning] || stop_requested || close_check_pending ) return;
+  close_check_pending = YES;
+  if( !emulator_run_loop ) return;
   CFRunLoopPerformBlock( emulator_run_loop, kCFRunLoopDefaultMode, ^{
     [real_emulator checkMediaChangedForClose];
+    CFRunLoopStop( CFRunLoopGetCurrent() );
   });
   CFRunLoopWakeUp( emulator_run_loop );
 }
@@ -155,7 +156,18 @@ overlay_item_state( ui_statusbar_state state )
 -(void) completeCloseCheck:(BOOL)may_close
 {
   if( ![self isEmulatorRunning] || stop_requested ) return;
+  close_check_pending = NO;
+  /* READY_TO_SHUT_DOWN already ended the worker loop. Do not send stop
+     through a connection which may have been invalidated by now. */
+  if( may_close ) {
+    stop_requested = YES;
+    [self releaseMouse];
+  }
   [(DisplayHostView *)display_presenter completeCloseCheck:may_close];
+  if( !may_close && termination_pending ) {
+    termination_pending = NO;
+    [NSApp replyToApplicationShouldTerminate:NO];
+  }
 }
 
 -(BOOL) isEmulatorRunning
@@ -171,7 +183,7 @@ overlay_item_state( ui_statusbar_state state )
 -(void) deferTermination
 {
   termination_pending = YES;
-  [self stop];
+  [self checkMediaChangedForClose];
 }
 
 -(void) emulatorDidFinish
@@ -207,12 +219,10 @@ overlay_item_state( ui_statusbar_state state )
     /* A quit request may arrive before the emulator has connected. */
     stop_requested = NO;
     [self stop];
+  } else if( close_check_pending ) {
+    close_check_pending = NO;
+    [self checkMediaChangedForClose];
   }
-}
-
--(int) checkMediaChanged
-{
-  return [proxy_emulator checkMediaChanged];
 }
 
 -(void) setEmulationHz:(float)hz

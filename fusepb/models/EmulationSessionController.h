@@ -37,6 +37,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
   BOOL stop_requested;
   BOOL emulator_finished;
   BOOL termination_pending;
+  BOOL close_check_pending;
   BOOL mouseEnabled, mouseCaptured, inputFocused, captureOnFocus;
   NSUInteger acquisitionButton;
   id <DisplayPresenting> display_presenter;
@@ -63,7 +64,6 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) emulatorDidFinish;
 -(void) setServer:(Emulator *)server;
 -(void) setEmulatorRunLoop:(CFRunLoopRef)run_loop;
--(int) checkMediaChanged;
 -(void) setEmulationHz:(float)hz;
 
 -(void) openFile:(const char *)filename;

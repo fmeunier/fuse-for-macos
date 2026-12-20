@@ -27,73 +27,9 @@
 */
 
 #import "Emulator.h"
-#import "FuseController.h"
 #import "FuseMenus.h"
-
-#include "divide.h"
-#include "if1.h"
-#include "menu.h"
-#include "opus.h"
-#include "settings.h"
-#include "simpleide.h"
-#include "tape.h"
-#include "uimedia.h"
-#include "zxatasp.h"
-#include "zxcf.h"
 
 void SetEmulationHz( float hz )
 {
   [[Emulator instance] setEmulationHz:hz];
-}
-
-int
-menu_check_media_changed( void )
-{
-  int confirm, i;
-
-  confirm = ui_tape_close(); if( confirm ) return 1;
-
-  confirm = ui_media_drive_eject_all();
-  if( confirm ) return 1;
-  
-  for( i = 0; i < 8; i++ ) {
-    confirm = if1_mdr_eject( i );
-    if( confirm ) return 1;
-  }
-
-  if( settings_current.simpleide_master_file ) {
-    confirm = simpleide_eject( LIBSPECTRUM_IDE_MASTER );
-    if( confirm ) return 1;
-  }
-
-  if( settings_current.simpleide_slave_file ) {
-    confirm = simpleide_eject( LIBSPECTRUM_IDE_SLAVE );
-    if( confirm ) return 1;
-  }
-
-  if( settings_current.zxatasp_master_file ) {
-    confirm = zxatasp_eject( LIBSPECTRUM_IDE_MASTER );
-    if( confirm ) return 1;
-  }
-
-  if( settings_current.zxatasp_slave_file ) {
-    confirm = zxatasp_eject( LIBSPECTRUM_IDE_SLAVE );
-    if( confirm ) return 1;
-  }
-
-  if( settings_current.zxcf_pri_file ) {
-    confirm = zxcf_eject(); if( confirm ) return 1;
-  }
-
-  if( settings_current.divide_master_file ) {
-    confirm = divide_eject( LIBSPECTRUM_IDE_MASTER );
-    if( confirm ) return 1;
-  }
-
-  if( settings_current.divide_slave_file ) {
-    confirm = divide_eject( LIBSPECTRUM_IDE_SLAVE );
-    if( confirm ) return 1;
-  }
-
-  return 0;
 }
