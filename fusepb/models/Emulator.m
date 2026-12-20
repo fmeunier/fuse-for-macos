@@ -33,8 +33,6 @@
 
 #include "dck.h"
 #include "debugger/debugger.h"
-#include "divide.h"
-#include "divmmc.h"
 #include "fuse.h"
 #include "fuse-host.h"
 #include "fuse-host-input.h"
@@ -60,7 +58,6 @@
 #include "WorkerSettings.h"
 #include "ui/scaler/scaler.h"
 #include "ui/uidisplay.h"
-#include "simpleide.h"
 #include "screenshot.h"
 #include "sound.h"
 #include "snapshot.h"
@@ -75,9 +72,6 @@
 #include "ui/uimedia.h"
 #include "utils.h"
 #include "z80/z80.h"
-#include "zxatasp.h"
-#include "zxcf.h"
-#include "zxmmc.h"
 
 extern keysyms_map_t unicode_keysyms_map[];
 extern keysyms_map_t recreated_keysyms_map[];
@@ -320,18 +314,16 @@ cocoa_invalidate_disk_menus( void )
   libspectrum_ide_unit unit = [target[@"slot"] boolValue] ? LIBSPECTRUM_IDE_SLAVE : LIBSPECTRUM_IDE_MASTER;
   cocoa_invalidate_disk_menus();
   if( !path && !eject ) return fuse_host_commit_mass_storage( controller, unit ) == FUSE_HOST_OPERATION_OK;
-  /* Replacement and eject still use the existing dirty-media questions. */
+  if( eject && path ) return NO;
   const char *file = path.fileSystemRepresentation;
-  if( !eject && !file ) return NO;
-  switch( controller ) {
-  case PERIPH_TYPE_DIVIDE: return !( eject ? divide_eject( unit ) : divide_insert( file, unit ) );
-  case PERIPH_TYPE_SIMPLEIDE: return !( eject ? simpleide_eject( unit ) : simpleide_insert( file, unit ) );
-  case PERIPH_TYPE_ZXATASP: return !( eject ? zxatasp_eject( unit ) : zxatasp_insert( file, unit ) );
-  case PERIPH_TYPE_ZXCF: return !( eject ? zxcf_eject() : zxcf_insert( file ) );
-  case PERIPH_TYPE_DIVMMC: return !( eject ? divmmc_eject() : divmmc_insert( file ) );
-  case PERIPH_TYPE_ZXMMC: return !( eject ? zxmmc_eject() : zxmmc_insert( file ) );
-  default: return NO;
-  }
+  fuse_open_request request = { .question = FUSE_OPEN_SAVE_MASS_STORAGE };
+  request.detail.mass_storage.controller = controller;
+  request.detail.mass_storage.unit = unit;
+  fuse_host_operation_result result = eject ?
+    fuse_host_eject_mass_storage( controller, unit, &request.id ) :
+    fuse_host_insert_mass_storage( controller, unit, file, &request.id );
+  [self beginMediaChange:result request:request incoming:file closing:eject];
+  return result == FUSE_HOST_OPERATION_OK;
 }
 
 -(NSDictionary *) cartridgeMenus
@@ -904,6 +896,7 @@ publish_media_recent( NSString *path )
   case FUSE_OPEN_SAVE_TAPE: kind = RuntimeTapeSave; break;
   case FUSE_OPEN_SAVE_FLOPPY: kind = RuntimeDiskSave; break;
   case FUSE_OPEN_MERGE_FLOPPY: kind = RuntimeDiskMerge; break;
+  case FUSE_OPEN_SAVE_MASS_STORAGE: kind = RuntimeStorageSave; break;
   default: return;
   }
   pendingMediaID = request.id;
@@ -949,6 +942,11 @@ publish_media_recent( NSString *path )
     break;
   case RuntimeMicrodriveSave:
     result = fuse_host_answer_microdrive_eject( identifier, choice, path.fileSystemRepresentation );
+    break;
+  case RuntimeStorageSave:
+    /* Save commits the attached backing, never a new path. */
+    if( path ) return NO;
+    result = fuse_host_answer_mass_storage_eject( identifier, choice );
     break;
   default: return NO;
   }
@@ -1814,98 +1812,6 @@ apply_adapter_edits( NSDictionary *edits )
 -(int) dckEject
 {
   return [self changeCartridge:FUSE_CARTRIDGE_TIMEX_DOCK filename:NULL];
-}
-
--(int) simpleideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit
-{
-  return simpleide_insert( filename, unit );
-}
-
--(int) simpleideCommit:(libspectrum_ide_unit)unit
-{
-  return simpleide_commit( unit );
-}
-
--(int) simpleideEject:(libspectrum_ide_unit)unit
-{
-  return simpleide_eject( unit );
-}
-
--(int) zxataspInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit
-{
-  return zxatasp_insert( filename, unit );
-}
-
--(int) zxataspCommit:(libspectrum_ide_unit)unit
-{
-  return zxatasp_commit( unit );
-}
-
--(int) zxataspEject:(libspectrum_ide_unit)unit
-{
-  return zxatasp_eject( unit );
-}
-
--(int) zxcfInsert:(const char *)filename
-{
-  return zxcf_insert( filename );
-}
-
--(int) zxcfCommit
-{
-  return zxcf_commit();
-}
-
--(int) zxcfEject
-{
-  return zxcf_eject();
-}
-
--(int) divideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit
-{
-  return divide_insert( filename, unit );
-}
-
--(int) divideCommit:(libspectrum_ide_unit)unit
-{
-  return divide_commit( unit );
-}
-
--(int) divideEject:(libspectrum_ide_unit)unit
-{
-  return divide_eject( unit );
-}
-
--(int) divmmcInsert:(const char *)filename
-{
-  return divmmc_insert( filename );
-}
-
--(int) divmmcCommit
-{
-  divmmc_commit();
-  return 0;
-}
-
--(int) divmmcEject
-{
-  return divmmc_eject();
-}
-
--(int) zxmmcInsert:(const char *)filename
-{
-  return zxmmc_insert( filename );
-}
-
--(int) zxmmcCommit
-{
-  zxmmc_commit();
-  return 0;
-}
-
--(int) zxmmcEject
-{
-  return zxmmc_eject();
 }
 
 -(void) startEmulationTimer

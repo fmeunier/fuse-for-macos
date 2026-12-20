@@ -148,6 +148,7 @@ static NSArray *previousRecents;
 static void check_runtime_change( Emulator *worker, const char *mode );
 
 @interface Emulator (RuntimeMediaProbe)
+- (void)publishDiskMenusIfNeeded;
 - (BOOL)answerMedia:(fuse_media_decision_id)identifier question:(RuntimeMediaQuestion)kind
              choice:(fuse_media_decision_choice)choice path:(NSString *)path merge:(BOOL)merge;
 @end
@@ -161,6 +162,13 @@ answer_media( NSAlert *alert, SEL selector )
     if( [alert.messageText containsString:@"merge both sides"] ) {
       assert( save_questions == 1 && !merge_questions++ );
       return strstr( mode, "-only" ) ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn;
+    }
+    if( [alert.messageText containsString:@"current drive image"] ) {
+      assert( !save_questions++ && !strstr( mode, "-quiet" ) );
+      assert( [alert.informativeText containsString:strstr( mode, "-eject" ) ? @"close it" : @"replace it"] );
+      if( strstr( mode, "-cancel" ) ) return NSAlertThirdButtonReturn;
+      if( strstr( mode, "-failure" ) ) assert( !unlink( getenv( "FUSE_TEST_INCOMING" ) ) );
+      return strstr( mode, "-save" ) ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn;
     }
     NSString *subject = strstr( mode, "-mdr-" ) ? @"Microdrive 2" :
       strstr( mode, "-disk-" ) ? @"current disk" : @"current tape";
@@ -368,9 +376,59 @@ prepare_dirty_media( BOOL tape_input )
 }
 
 static void
+check_storage_menus( Emulator *worker )
+{
+  NSArray *targets = [worker storageTargets];
+  assert( targets );
+  [worker publishDiskMenusIfNeeded];
+  dispatch_sync( dispatch_get_main_queue(), ^{
+    FuseController *controller = [FuseController singleton];
+    for( NSUInteger slot = 0; slot < 2; slot++ ) {
+      NSMenuItem *parent = [controller valueForKey:slot ? @"ideSlave" : @"ideMaster"];
+      BOOL active = slot < targets.count;
+      BOOL mounted = active && targets[slot][@"backing"] != NSNull.null;
+      assert( parent && parent.enabled == active );
+      SEL actions[] = { @selector(ide_insert:), @selector(ide_commit:), @selector(ide_eject:) };
+      for( int i = 0; i < 3; i++ ) {
+        NSMenuItem *item = [parent.submenu itemWithTag:41 + slot + 10 * i];
+        assert( item.target == controller && item.action == actions[i] );
+        assert( [(id<NSMenuItemValidation>)controller validateMenuItem:item] == ( i ? mounted : active ) );
+      }
+    }
+  } );
+}
+
+/* Exercise the actual card ports as in upstream filesystemtest.c: select
+   card zero, initialize SDHC and write a distinct pattern to sector zero. */
+static void
+prepare_dirty_mmc( BOOL zx )
+{
+  static const unsigned char commands[][6] = {
+    { 0x48, 0, 0, 1, 0xaa, 0x87 }, { 0x77, 0, 0, 0, 0, 1 },
+    { 0x69, 0x40, 0, 0, 0, 1 }, { 0x58, 0, 0, 0, 0, 1 }
+  };
+  libspectrum_word select = zx ? 0x1f : 0xe7, data = zx ? 0x3f : 0xeb;
+  fuse_media_decision_id request = 0;
+  assert( fuse_host_insert_mass_storage( zx ? PERIPH_TYPE_ZXMMC : PERIPH_TYPE_DIVMMC,
+    LIBSPECTRUM_IDE_MASTER, getenv( "FUSE_TEST_OUTGOING" ), &request ) == FUSE_HOST_OPERATION_OK );
+  writeport_internal( select, 2 );
+  for( size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++ )
+    for( size_t j = 0; j < sizeof(commands[0]); j++ ) writeport_internal( data, commands[i][j] );
+  writeport_internal( data, 0xfe );
+  for( int i = 0; i < 512; i++ ) writeport_internal( data, 0xa5 );
+  writeport_internal( data, 0 );
+  writeport_internal( data, 0 );
+  writeport_internal( select, 3 );
+}
+
+/* Observe the real reply delivery, including a fresh ID for a second
+   question. Only alert and save-panel responses are supplied by the test. */
+static void
 check_runtime_change( Emulator *worker, const char *mode )
 {
   BOOL tape = !!strstr( mode, "-tape-" ), disk = !!strstr( mode, "-disk-" );
+  BOOL mmc = !!strstr( mode, "mmc-" ), zx = !!strstr( mode, "-zxmmc-" );
+  BOOL storage = mmc || strstr( mode, "-zxcf-" );
   BOOL fresh = !!strstr( mode, "-new" ), eject = !!strstr( mode, "-eject" );
   BOOL kept = strstr( mode, "-cancel" ) || strstr( mode, "-panel" ) || strstr( mode, "-failure" );
   const char *incoming = getenv( "FUSE_TEST_INCOMING" );
@@ -393,7 +451,20 @@ check_runtime_change( Emulator *worker, const char *mode )
     }
     assert( save_questions == !strstr( mode, "-quiet" ) && merge_questions == ( disk && !fresh && !eject && !kept ) );
     assert( ![owner valueForKey:@"pendingMediaPath"] );
-    if( tape ) {
+    if( storage ) {
+      assert( !close_panels );
+      BOOL cancelled = !!strstr( mode, "-cancel" );
+      NSArray *targets = [owner storageTargets];
+      assert( targets.count == 1 );
+      id backing = targets[0][@"backing"];
+      if( !cancelled && ( eject || strstr( mode, "-failure" ) ) ) assert( backing == NSNull.null );
+      else {
+        const char *expected = cancelled ? getenv( "FUSE_TEST_OUTGOING" ) : incoming;
+        assert( [backing isEqual:[NSData dataWithBytes:expected length:strlen( expected )]] );
+      }
+      if( !mmc ) assert( !!zxcf_has_dirty_media() == cancelled );
+      check_storage_menus( owner );
+    } else if( tape ) {
       assert( [[owner tapeSnapshot][@"rows"] count] == ( kept ? 2 : 1 ) && !!tape_modified == kept );
     } else if( disk ) {
       const disk_drive_info_t *drive = disk_drive_find( FUSE_DISK_CONTROLLER_PLUS3, 0 );
@@ -415,9 +486,20 @@ check_runtime_change( Emulator *worker, const char *mode )
     fprintf( stderr, "host-rom-engine: %s passed (runtime media)\n", mode );
     [owner stop];
   } ) );
-  if( disk ) assert( fuse_host_select_machine( "plus3" ) == FUSE_HOST_OPERATION_OK );
+  if( disk || zx ) assert( fuse_host_select_machine( "plus3" ) == FUSE_HOST_OPERATION_OK );
   [worker pause];
-  if( tape ) {
+  if( storage ) {
+    if( mmc ) prepare_dirty_mmc( zx );
+    else prepare_dirty_media( NO );
+    NSDictionary *target = [worker storageTargets].firstObject;
+    assert( target && ![worker changeStorage:target path:eject ? nil : @(incoming) eject:eject] );
+    uint64_t identifier = [[worker valueForKey:@"pendingMediaID"] unsignedLongLongValue];
+    assert( identifier && ![worker changeStorage:target path:nil eject:YES] );
+    assert( ![worker answerMedia:identifier question:RuntimeStorageSave choice:FUSE_MEDIA_DECISION_SAVE
+                             path:@"unauthorized.hdf" merge:NO] );
+    assert( ![worker answerMedia:identifier question:RuntimeDiskSave choice:FUSE_MEDIA_DECISION_DISCARD
+                             path:nil merge:NO] );
+  } else if( tape ) {
     prepare_dirty_media( YES );
     assert( [worker tapeOpen:incoming] == FUSE_HOST_OPERATION_NEEDS_DECISION );
   } else if( disk ) {
@@ -491,6 +573,7 @@ check_storage( cocoa_startup_dispatch *dispatch, const char *device )
   [worker pause];
   NSArray *targets = [worker storageTargets];
   assert( targets && targets.count == ( inactive ? 0 : slave ? 2 : 1 ) );
+  check_storage_menus( worker );
   for( int i = 0; i < ( slave ? 2 : 1 ); i++ ) {
     fuse_mass_storage_info *info = NULL;
     libspectrum_ide_unit unit = i ? LIBSPECTRUM_IDE_SLAVE : LIBSPECTRUM_IDE_MASTER;
@@ -506,6 +589,7 @@ check_storage( cocoa_startup_dispatch *dispatch, const char *device )
     assert( [worker changeStorage:target path:nil eject:YES] );
     assert( ![worker changeStorage:target path:nil eject:NO] );
     assert( [worker storageTargets][i][@"backing"] == [NSNull null] );
+    check_storage_menus( worker );
     assert( [worker changeStorage:[worker storageTargets][i] path:@(i ? slave : master) eject:NO] );
     assert( [[worker storageTargets][i] isEqual:target] );
   }
@@ -773,7 +857,6 @@ check_gamepads( Emulator *worker )
 }
 
 @interface Emulator (MenuProbe)
-- (void)publishDiskMenusIfNeeded;
 - (void)publishRecordingStateIfNeeded;
 - (void)publishMachineControlsIfNeeded;
 @end

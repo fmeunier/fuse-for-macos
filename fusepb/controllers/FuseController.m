@@ -460,8 +460,7 @@ error:
   char *filename = insert ? cocoaui_openpanel_get_filename( @"Insert hard disk file", ideFileTypes ) : NULL;
   NSString *path = filename ? [[NSFileManager defaultManager]
     stringWithFileSystemRepresentation:filename length:strlen( filename )] : nil;
-  if( ( !insert || path ) && [session changeStorage:target path:path eject:eject] && filename )
-    [self addRecentSnapshot:filename];
+  if( !insert || path ) [session changeStorage:target path:path eject:eject];
   free( filename );
   [target release];
   [session unpause];

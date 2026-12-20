@@ -48,6 +48,10 @@ def main():
                    'close-tape-clean', 'close-tape-quiet', 'close-tape-save', 'close-tape-discard',
                    'close-tape-cancel', 'close-tape-panel', 'close-tape-failure', 'close-tape-quit',
                    'dirty-zxcf-save', 'dirty-zxcf-discard', 'dirty-zxcf-cancel',
+                   'swap-zxcf-save', 'swap-zxcf-discard', 'swap-zxcf-cancel', 'swap-zxcf-failure',
+                   'swap-zxcf-eject-save', 'swap-zxcf-eject-cancel', 'swap-zxcf-quiet',
+                   'swap-divmmc-save', 'swap-divmmc-eject-discard',
+                   'swap-zxmmc-eject-save', 'swap-zxmmc-cancel',
                    'invalid-machine', 'diagnostics', 'runtime-failure', 'reset-failure', 'multiface', 'no-save-breakpoint',
                    'autosave', 'autosave-debugger', 'autosave-breakpoint'):
         if mode.startswith('autosave-'):
@@ -92,8 +96,9 @@ def main():
           command.extend(['--playback=' + str(recording), '--record=' + env['FUSE_TEST_RECORDING']])
           if mode.startswith('replay-panel'):
             command.append('--no-joyprompt' if mode.endswith('-quiet') else '--joyprompt')
+        runtime_storage = mode.startswith(('swap-zxcf-', 'swap-divmmc-', 'swap-zxmmc-'))
         if (mode.startswith(('dirty-', 'swap-tape-', 'swap-mdr-')) or
-            ((mode.startswith('close-tape-')) and not mode.endswith('-quiet'))):
+            ((runtime_storage or mode.startswith('close-tape-')) and not mode.endswith('-quiet'))):
           command.remove('--no-confirm-actions')
           command.append('--confirm-actions')
         if mode.startswith(('dirty-tape-', 'close-tape-', 'swap-tape-')):
@@ -121,8 +126,8 @@ def main():
             if mode != 'endpoints-missing' or name != 'rs232-tx':
               path.touch()
             command.append(f'--{name}={path}')
-        if mode.startswith(('storage-', 'dirty-zxcf-')):
-          device = 'zxcf' if mode.startswith('dirty-') else mode[8:]
+        if runtime_storage or mode.startswith(('storage-', 'dirty-zxcf-')):
+          device = mode.split('-')[1] if runtime_storage or mode.startswith('dirty-') else mode[8:]
           # RS-IDE v1.1, 32 cylinders, one head, 32 sectors per track.
           image = bytearray(128 + 512 * 1024)
           image[:11] = b'RS-IDE\x1a\x11\x00\x80\x00'
@@ -130,7 +135,9 @@ def main():
           master = work / 'master.hdf'
           master.write_bytes(image)
           env['FUSE_TEST_MASTER'] = str(master)
-          if mode.startswith('dirty-zxcf-'):
+          if runtime_storage:
+            env['FUSE_TEST_INCOMING'] = str(master)
+          if runtime_storage or mode.startswith('dirty-zxcf-'):
             outgoing = work / 'previous.hdf'
             outgoing.write_bytes(image)
             env['FUSE_TEST_OUTGOING'] = str(outgoing)
@@ -138,7 +145,9 @@ def main():
             command.append('--zxmmc')
           elif device not in ('auto', 'inactive'):
             command.append('--' + device)
-          if device in ('simpleide', 'zxatasp', 'divide'):
+          if runtime_storage:
+            pass  # The worker attaches and dirties the outgoing backing after READY.
+          elif device in ('simpleide', 'zxatasp', 'divide'):
             slave = work / 'slave.hdf'
             slave.write_bytes(image)
             env['FUSE_TEST_SLAVE'] = str(slave)
@@ -268,11 +277,14 @@ def main():
               raise RuntimeError('Saved tape does not match the outgoing blocks')
           elif target.exists():
             raise RuntimeError(f'{mode}: unexpected tape write')
-        if mode.startswith('dirty-zxcf-'):
-          if master.read_bytes() != image:
+        if runtime_storage or mode.startswith('dirty-zxcf-'):
+          if mode == 'swap-zxcf-failure':
+            if master.exists() or 'master.hdf' not in output:
+              raise RuntimeError('Missing failed replacement diagnostic')
+          elif master.read_bytes() != image:
             raise RuntimeError('Replacement HDF was modified')
           if mode.endswith('-save'):
-            image[128:640] = b'\x5a' * 512
+            image[128:640] = (b'\xa5' if 'mmc-' in mode else b'\x5a') * 512
           if outgoing.read_bytes() != image:
             raise RuntimeError(f'{mode}: unexpected outgoing HDF contents')
         speed = subprocess.check_output(['defaults', 'read', domain, 'speed'], text=True)

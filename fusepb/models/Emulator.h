@@ -36,7 +36,8 @@
 @class EmulationSessionController;
 
 typedef NS_ENUM( NSUInteger, RuntimeMediaQuestion ) {
-  RuntimeTapeSave, RuntimeDiskSave, RuntimeDiskMerge, RuntimeMicrodriveSave
+  RuntimeTapeSave, RuntimeDiskSave, RuntimeDiskMerge, RuntimeMicrodriveSave,
+  RuntimeStorageSave
 };
 
 BOOL cocoa_capture_machine_error( const char *message );
@@ -173,30 +174,6 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(int) dckInsert:(const char *)filename;
 -(int) dckEject;
 
-
--(int) simpleideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit;
--(int) simpleideCommit:(libspectrum_ide_unit)unit;
--(int) simpleideEject:(libspectrum_ide_unit)unit;
-
--(int) zxataspInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit;
--(int) zxataspCommit:(libspectrum_ide_unit)unit;
--(int) zxataspEject:(libspectrum_ide_unit)unit;
-
--(int) zxcfInsert:(const char *)filename;
--(int) zxcfCommit;
--(int) zxcfEject;
-
--(int) divideInsert:(const char *)filename inUnit:(libspectrum_ide_unit)unit;
--(int) divideCommit:(libspectrum_ide_unit)unit;
--(int) divideEject:(libspectrum_ide_unit)unit;
-
--(int) divmmcInsert:(const char *)filename;
--(int) divmmcCommit;
--(int) divmmcEject;
-
--(int) zxmmcInsert:(const char *)filename;
--(int) zxmmcCommit;
--(int) zxmmcEject;
 
 -(oneway void) mouseMotionX:(int)dx y:(int)dy;
 -(oneway void) mouseRight:(BOOL)right pressed:(BOOL)pressed;
