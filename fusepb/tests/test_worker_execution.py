@@ -77,6 +77,8 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
   elif not settings_failure:
     if 'execution: stopped register edits and soft/hard reset passed' not in output:
       raise RuntimeError('Missing stopped debugger edit, Step and reset coverage')
+    if 'execution: debugger tables, close and breakpoint reopen passed' not in output:
+      raise RuntimeError('Missing debugger table and window-close coverage')
     if not sound and 'execution: Settings ROM and printer sheets cancelled without edits' not in output:
       raise RuntimeError('Missing Settings chooser sheet coverage')
     if 'execution: browser selection, archive, tape, snapshot and screen exports passed' not in output:
@@ -112,12 +114,13 @@ def exercise_hooks(executable, folder):
       raise RuntimeError(f'{option}: unexpected one-shot output: {result}')
     print(f'host-hooks: {option} passed', flush=True)
   # Startup breakpoint commands must still use host execution, not the adapter.
-  command = '--debugger-command=break 0\ncommands 1\nexit 0\ncontinue\nend'
-  result = subprocess.run([executable, '--no-sound', '--no-autosave-settings', '--machine=48',
-                           command], cwd=folder, env=env, capture_output=True,
-                          text=True, timeout=20, check=True)
-  if result.stderr.count('host-execution: launch complete') != 1:
-    raise RuntimeError(f'Debugger hook did not use host startup: {result}')
+  for status in (0, 23):
+    command = f'--debugger-command=break 0\ncommands 1\nexit {status}\ncontinue\nend'
+    result = subprocess.run([executable, '--no-sound', '--no-autosave-settings', '--machine=48',
+                             command], cwd=folder, env=env, capture_output=True,
+                            text=True, timeout=20)
+    if result.returncode != status or result.stderr.count('host-execution: launch complete') != 1:
+      raise RuntimeError(f'Unexpected debugger startup or exit status: {result}')
   print('host-hooks: breakpoint exit passed', flush=True)
 
 

@@ -25,15 +25,10 @@
 
 #import <AppKit/AppKit.h>
 
-#include <config.h>
-
-#include <libspectrum.h>
-#include "event.h"
-
 typedef void (^DebuggerRequest)(unsigned long long generation, unsigned short top,
                                 NSString *command);
 
-@interface DebuggerController : NSWindowController {
+@interface DebuggerController : NSWindowController <NSTableViewDataSource, NSTableViewDelegate> {
   NSDictionary *workerDisplay;
   DebuggerRequest workerRequest;
   BOOL requestPending;
@@ -67,36 +62,18 @@ typedef void (^DebuggerRequest)(unsigned long long generation, unsigned short to
   IBOutlet NSTextField *flags;
   IBOutlet NSTextField *entry;
   IBOutlet NSTableView *dissasembly;
-  NSMutableArray *dissasemblyContents;
   IBOutlet NSTableView *stack;
-  NSMutableArray *stackContents;
   IBOutlet NSTableView *breakpoints;
-  NSMutableArray *breakpointsContents;
   IBOutlet NSTableView *events;
-  NSMutableArray *eventsContents;
   IBOutlet NSTableView *memoryMap;
-  NSMutableArray *memoryMapContents;
   IBOutlet NSTextField *z80Halted;
 }
 + (DebuggerController *)singleton;
-- (void)awakeFromNib;
 - (void)showWorkerDisplay:(NSDictionary *)display request:(DebuggerRequest)request;
 - (void)workerResumed:(unsigned long long)generation;
 - (void)workerRejectedCommand:(unsigned long long)generation;
-- (void)debugger_activate:(id)sender;
-- (void)debugger_deactivate:(NSNumber *)interruptable;
-- (void)debugger_update_breakpoints;
-- (void)debugger_update:(id)sender;
-- (void)add_event:(event_t *)ptr;
-- (void)debugger_disassemble:(NSNumber *)address;
 - (IBAction)debugger_cmd_evaluate:(id)sender;
 - (IBAction)debugger_done_step:(id)sender;
 - (IBAction)debugger_done_continue:(id)sender;
 - (IBAction)debugger_break:(id)sender;
-- (int)numberOfRowsInTableView:(NSTableView *)table;
-- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)col row:(int)row;
-- (void)handleWillClose:(NSNotification *)note;
-- (void)eventsDoubleAction:(id)sender;
-- (void)stackDoubleAction:(id)sender;
-- (BOOL)tableView:(NSTableView *)aTableView shouldSelectRow:(int)rowIndex;
 @end

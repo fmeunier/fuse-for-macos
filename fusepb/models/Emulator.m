@@ -93,6 +93,16 @@ discard_parked_startup( struct cocoa_parked_startup *startup )
 
 typedef fuse_host_operation_result (^WorkerInputAction)(Emulator *worker);
 
+/* Fuse 1.10.2 still links these legacy UI hooks. Host turns report stops
+   as outcomes and host commands return their own disassembly address.
+   In particular, teardown can clear breakpoints outside a host command;
+   that notification must not touch AppKit or query a shutting-down core. */
+int ui_debugger_activate( void ) { return 0; }
+int ui_debugger_deactivate( int interruptable ) { return 0; }
+int ui_debugger_update( void ) { return 0; }
+int ui_debugger_disassemble( libspectrum_word address ) { return 0; }
+void ui_breakpoints_updated( void ) {}
+
 @implementation Emulator
 
 static Emulator *instance = nil;
@@ -640,6 +650,7 @@ publish_machine_catalogue( void )
 
 - (void)shutdownHost
 {
+  int exitCode = debugger_get_exit_code();
   NSDictionary *values = machineFailure ? nil : exitPreferences;
   if( values && temporaryLaunchKeys.count ) {
     NSMutableDictionary *filtered = [NSMutableDictionary dictionaryWithDictionary:values];
@@ -669,7 +680,7 @@ publish_machine_catalogue( void )
       [alert runModal];
       [alert release];
     }
-    [[EmulationSessionController instance] emulatorDidFinish];
+    [[EmulationSessionController instance] emulatorDidFinishWithExitCode:exitCode];
   });
   [machineFailure release];
   machineFailure = nil;
@@ -2341,11 +2352,6 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs
 {
   return [proxy_session confirmJoystick:type inputs:theInputs];
-}
-
--(void) debuggerActivate
-{
-  [proxy_session debuggerActivate];
 }
 
 -(void)movieStartRecording:(const char *)filename

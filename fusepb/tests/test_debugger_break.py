@@ -38,10 +38,14 @@ static int requests;
 - (BOOL)enabled { return enabled; }
 @end
 typedef void (^DebuggerRequest)(unsigned long long, unsigned short, NSString *);
-static void debugger_step(void) { assert(0); }
-static void debugger_run(void) { assert(0); }
+@interface TestTable : NSObject
+@property NSInteger clickedRow;
+@end
+@implementation TestTable
+@end
 @interface TestController : NSObject {
   @public TestButton *continueButton, *breakButton, *entry;
+  TestTable *events, *stack;
   NSDictionary *workerDisplay;
   DebuggerRequest workerRequest;
   BOOL requestPending;
@@ -57,6 +61,9 @@ int main(void) {
     TestController *controller = [TestController new];
     controller->continueButton = [TestButton new];
     controller->breakButton = [TestButton new];
+    [controller debugger_done_step:nil];
+    [controller handleWillClose:nil];
+    assert(!controller->requestPending);
     controller->breakButton->enabled = YES;
     [controller debugger_break:nil];
     assert(requests == 1 && controller->continueButton->enabled && !controller->breakButton->enabled);
@@ -81,6 +88,26 @@ int main(void) {
     [controller workerResumed:7];
     [controller workerRejectedCommand:7];
     assert(controller->breakButton->enabled && controller->requestPending);
+    controller->workerDisplay = @{@"generation": @8, @"top": @123,
+      @"stack": @[@{@"destination": @65535}], @"events": @[@{@"time": @456}]};
+    controller->events = [TestTable new]; controller->stack = [TestTable new];
+    controller->workerRequest = ^(unsigned long long generation, unsigned short top, NSString *command) {
+      assert(generation == 8 && top == 123);
+      assert([command isEqual:sent == 2 ? @"tbreak 65535\ncontinue" : @"tbreak time 456\ncontinue"]);
+      sent++;
+    };
+    controller->requestPending = NO;
+    controller->stack.clickedRow = -1;
+    controller->events.clickedRow = 1;
+    [controller stackDoubleAction:nil]; [controller eventsDoubleAction:nil];
+    assert(sent == 2);
+    controller->stack.clickedRow = controller->events.clickedRow = 0;
+    [controller stackDoubleAction:nil]; [controller eventsDoubleAction:nil];
+    assert(sent == 3);
+    controller->requestPending = NO;
+    [controller eventsDoubleAction:nil];
+    assert(sent == 4);
+    [controller->events release]; [controller->stack release];
     [controller->continueButton release]; [controller->breakButton release]; [controller release];
   }
   puts("debugger-panel: passed (Break, Step, Continue, stale and duplicate actions)");
@@ -97,7 +124,8 @@ def main():
   assert 'fuse_host_debugger_break()' in method(worker, '-(void) cocoaBreak\n')
   signatures = ('- (void)sendWorkerCommand:', '- (void)workerResumed:', '- (void)workerRejectedCommand:',
                 '- (IBAction)debugger_break:', '- (IBAction)debugger_done_step:',
-                '- (IBAction)debugger_done_continue:')
+                '- (IBAction)debugger_done_continue:', '- (void)handleWillClose:',
+                '- (void)stackDoubleAction:', '- (void)eventsDoubleAction:')
   source = PREFIX + '\n'.join(method(controller, sig) for sig in signatures) + SUFFIX
   with tempfile.TemporaryDirectory(prefix='fuse-debugger-break-') as directory:
     path = pathlib.Path(directory) / 'test.m'; binary = pathlib.Path(directory) / 'test'

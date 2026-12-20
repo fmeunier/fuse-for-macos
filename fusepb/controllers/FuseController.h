@@ -27,7 +27,6 @@
 #include "specplus3.h"
 #include "ui/ui.h"
 
-@class DebuggerController;
 @class KeyboardController;
 @class LoadBinaryController;
 @class MemoryBrowserController;

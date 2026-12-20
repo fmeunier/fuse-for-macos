@@ -7,7 +7,6 @@
    (at your option) any later version.
 */
 
-#import "DebuggerController.h"
 #import "DisplayHostView.h"
 #import "Emulator.h"
 #import "EmulationSessionController.h"
@@ -186,8 +185,14 @@ overlay_item_state( ui_statusbar_state state )
   [self checkMediaChangedForClose];
 }
 
--(void) emulatorDidFinish
+-(int) debuggerExitCode
 {
+  return debuggerExitCode;
+}
+
+-(void) emulatorDidFinishWithExitCode:(int)code
+{
+  debuggerExitCode = code;
   emulator_finished = YES;
   [self releaseMouse];
   [proxy_emulator release];
@@ -779,11 +784,6 @@ overlay_item_state( ui_statusbar_state state )
                                    inputs:(int)inputs
 {
   return [[FuseController singleton] confirmJoystick:type inputs:inputs];
-}
-
--(void) debuggerActivate
-{
-  [[DebuggerController singleton] debugger_activate:nil];
 }
 
 @end

@@ -36,6 +36,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
   CFRunLoopRef emulator_run_loop;
   BOOL stop_requested;
   BOOL emulator_finished;
+  int debuggerExitCode;
   BOOL termination_pending;
   BOOL close_check_pending;
   BOOL mouseEnabled, mouseCaptured, inputFocused, captureOnFocus;
@@ -61,7 +62,8 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(BOOL) isEmulatorRunning;
 -(BOOL) isStopping;
 -(void) deferTermination;
--(void) emulatorDidFinish;
+-(void) emulatorDidFinishWithExitCode:(int)code;
+-(int) debuggerExitCode;
 -(void) setServer:(Emulator *)server;
 -(void) setEmulatorRunLoop:(CFRunLoopRef)run_loop;
 -(void) setEmulationHz:(float)hz;
@@ -169,6 +171,5 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(ui_confirm_save_t) confirmSave:(NSString *)message;
 -(int) confirm:(NSString *)message;
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)inputs;
--(void) debuggerActivate;
 
 @end

@@ -27,7 +27,6 @@
 #include <string.h>
 #include <ctype.h>
 
-#import "DebuggerController.h"
 #import "FuseController.h"
 #import "KeyboardController.h"
 #import "LoadBinaryController.h"
@@ -43,7 +42,6 @@
 
 #import <Sparkle/Sparkle.h>
 
-#include "debugger/debugger.h"
 #include "event.h"
 #include "fuse.h"
 #include "if1.h"
@@ -1704,12 +1702,6 @@ save_as_exit:
 
   if( [session isEmulatorRunning] ) {
     [session deferTermination];
-    /* The emulator may be waiting for the debugger's modal callback to
-       return before it can process the stop request. */
-    if( [NSApp modalWindow] == [[DebuggerController singleton] window] ) {
-      [[NSApp modalWindow] orderOut:nil];
-      [NSApp abortModal];
-    }
     return NSTerminateLater;
   }
   return NSTerminateNow;
@@ -1717,10 +1709,10 @@ save_as_exit:
 
 - (void)applicationWillTerminate:(NSNotification *)notification
 {
-  int exit_code = debugger_get_exit_code();
+  int exit_code = [[EmulationSessionController instance] debuggerExitCode];
 
   /* A non-zero debugger exit status must be passed to the process. The
-     termination gate above ensures fuse_end() has finished first. */
+     termination gate above ensures worker shutdown has finished first. */
   if( exit_code ) exit( exit_code );
 }
 

@@ -199,7 +199,6 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(int) if1MdrWrite:(int)which saveAs:(bool)saveas;
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs;
 
--(void) debuggerActivate;
 
 -(void)movieStartRecording:(const char *)filename;
 -(void)movieTogglePause;

@@ -946,6 +946,20 @@ check_panel( NSTimer *timer )
   assert( panel.window.visible && !NSApp.modalWindow );
   assert( [[panel valueForKey:@"stack"] numberOfRows] == 20 );
   assert( [[panel valueForKey:@"dissasembly"] numberOfRows] == 20 );
+  NSDictionary *tables = @{ @"stack": @"stack", @"dissasembly": @"instructions", @"events": @"events",
+                             @"memoryMap": @"pages", @"breakpoints": @"breakpoints" };
+  for( NSString *key in tables ) {
+    NSTableView *table = [panel valueForKey:key];
+    NSArray *rows = display[tables[key]];
+    id<NSTableViewDataSource> source = table.dataSource;
+    assert( (id)source == panel && table.numberOfRows == (NSInteger)rows.count );
+    for( NSTableColumn *column in table.tableColumns ) {
+      assert( ![source tableView:table objectValueForTableColumn:column row:-1] );
+      assert( ![source tableView:table objectValueForTableColumn:column row:rows.count] );
+      if( rows.count ) assert( [[source tableView:table objectValueForTableColumn:column row:0]
+                                isEqual:rows[0][column.identifier]] );
+    }
+  }
 
   /* DI; LD (0x9000),A; NOP; LD A,(0x9000); JR -2. Only the two memory
      operations touch the watched location. */
@@ -987,9 +1001,18 @@ check_panel( NSTimer *timer )
     } else if( stage == 9 ) {
       assert( [pc isEqual:@"0x8124"] );
       [session resetMachineHard:YES];
-    } else {
-      assert( stage == 10 && [pc isEqual:@"0x0000"] && ![display[@"top"] unsignedIntValue] );
+    } else if( stage == 10 ) {
+      assert( [pc isEqual:@"0x0000"] && ![display[@"top"] unsignedIntValue] );
       fprintf( stderr, "execution: stopped register edits and soft/hard reset passed\n" );
+      [[panel valueForKey:@"entry"] setStringValue:@"tbreak 0x0001"];
+      [panel debugger_cmd_evaluate:nil];
+    } else if( stage == 11 ) {
+      assert( [pc isEqual:@"0x0000"] );
+      [panel.window performClose:nil];
+      assert( !panel.window.visible );
+    } else {
+      assert( stage == 12 && [pc isEqual:@"0x0001"] );
+      fprintf( stderr, "execution: debugger tables, close and breakpoint reopen passed\n" );
       [timer invalidate];
       quit_from_debugger( panel.window );
     }
