@@ -37,7 +37,7 @@
 
 typedef NS_ENUM( NSUInteger, RuntimeMediaQuestion ) {
   RuntimeTapeSave, RuntimeDiskSave, RuntimeDiskMerge, RuntimeMicrodriveSave,
-  RuntimeStorageSave
+  RuntimeStorageSave, RuntimeJoystick, RuntimeExternalSnapshot
 };
 
 BOOL cocoa_capture_machine_error( const char *message );
@@ -51,6 +51,9 @@ BOOL cocoa_capture_machine_error( const char *message );
   uint64_t pendingMediaID;
   RuntimeMediaQuestion pendingMediaQuestion;
   NSString *pendingMediaPath;
+  NSMutableArray *pendingDocuments;
+  BOOL replayToMovie;
+  NSObject *movieChooser;
   struct cocoa_parked_startup *parkedStartup;
   struct settings_info *launchSettings;
   BOOL audioWaiting;
@@ -100,7 +103,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(id) init;
 
 -(void) openFile:(const char *)filename;
--(void) snapOpen:(const char *)filename;
+-(void) openDocument:(bycopy NSString *)path;
 -(int) tapeOpen:(const char *)filename;
 -(int) tapeWrite:(const char *)filename;
 -(void) tapeTogglePlay;
@@ -153,13 +156,14 @@ BOOL cocoa_capture_machine_error( const char *message );
 
 -(bycopy NSDictionary *) toggleKeyboardOption:(bycopy NSString *)key;
 
--(int) rzxStartPlayback:(const char *)filename;
+-(void) rzxStartPlayback:(const char *)filename movie:(BOOL)movie;
+-(void) rzxRecord:(const char *)filename fromSnapshot:(const char *)snapshot;
 -(RecordingState) recordingState;
 -(void) rzxInsertSnap;
 -(void) rzxRollback;
 -(int) rzxStartRecording:(const char *)filename embedSnapshot:(int)flag;
 -(void) rzxStop;
--(int) rzxContinueRecording:(const char *)filename;
+-(void) rzxContinueRecording:(const char *)filename;
 -(int) rzxFinaliseRecording:(const char *)filename;
 
 -(void) if1MdrNew:(int)drive;

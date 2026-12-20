@@ -62,6 +62,10 @@ int main(void) {
     assert([[menu itemAtIndex:2].title containsString:@"two"]);
     [menu performActionForItemAtIndex:2];
     assert(!pauses && [opened isEqual:second]);
+    /* Starting an Open is not success. Only the worker completion promotes it. */
+    assert([[menu itemAtIndex:0].representedObject isEqual:first]);
+    assert([[prefs stringArrayForKey:@"recentsnapshots"] isEqual:original]);
+    [controller addRecentSnapshotWithString:opened];
     assert(menu.numberOfItems == 3 && [[menu itemAtIndex:0].representedObject isEqual:second]);
     NSArray *saved = @[second, first, other];
     assert([[prefs stringArrayForKey:@"recentsnapshots"] isEqual:saved]);

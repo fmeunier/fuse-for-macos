@@ -224,9 +224,9 @@ overlay_item_state( ui_statusbar_state state )
 {
   [proxy_emulator openFile:filename];
 }
--(void) snapOpen:(const char *)filename
+-(void) openDocument:(NSString *)path
 {
-  [proxy_emulator snapOpen:filename];
+  if( ![self isStopping] ) [proxy_emulator openDocument:path];
 }
 -(int) tapeOpen:(const char *)filename
 {
@@ -553,17 +553,21 @@ overlay_item_state( ui_statusbar_state state )
 {
   [[FuseController singleton] addRecentSnapshotWithString:path];
 }
--(int) rzxStartPlayback:(const char *)filename
+-(void) rzxStartPlayback:(const char *)filename movie:(BOOL)movie
 {
-  return [proxy_emulator rzxStartPlayback:filename];
+  [proxy_emulator rzxStartPlayback:filename movie:movie];
+}
+-(void) rzxRecord:(const char *)filename fromSnapshot:(const char *)snapshot
+{
+  [proxy_emulator rzxRecord:filename fromSnapshot:snapshot];
 }
 -(int) rzxStartRecording:(const char *)filename embedSnapshot:(int)flag
 {
   return [proxy_emulator rzxStartRecording:filename embedSnapshot:flag];
 }
--(int) rzxContinueRecording:(const char *)filename
+-(void) rzxContinueRecording:(const char *)filename
 {
-  return [proxy_emulator rzxContinueRecording:filename];
+  [proxy_emulator rzxContinueRecording:filename];
 }
 -(int) rzxFinaliseRecording:(const char *)filename
 {

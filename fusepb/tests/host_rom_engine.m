@@ -120,7 +120,7 @@ static int probe_host_rom_init( int argc, char **argv );
 @end
 
 /* Replace only modal user input in the isolated app. */
-static unsigned panel_count, mapping_count;
+static unsigned panel_count, mapping_count, movie_panels;
 @interface ReplayPanelProbe : NSObject
 @property(copy) NSString *title;
 @property(copy) NSArray *allowedFileTypes;
@@ -135,7 +135,9 @@ static unsigned panel_count, mapping_count;
     [[EmulationSessionController instance] stop];
     return NSModalResponseCancel;
   }
-  return !strcmp( getenv( "FUSE_ROM_PROBE" ), "replay-panel-cancel" ) ? NSModalResponseCancel : NSModalResponseOK;
+  const char *mode = getenv( "FUSE_ROM_PROBE" );
+  return !strcmp( mode, "replay-panel-cancel" ) || !strcmp( mode, "interactive-cancel" ) ||
+         strstr( mode, "-early-cancel" ) ? NSModalResponseCancel : NSModalResponseOK;
 }
 - (NSArray *)URLs
 {
@@ -250,7 +252,15 @@ answer_mapping( NSAlert *alert, SEL selector )
         return !strcmp( mode, "sides-cancel" ) || !strcmp( mode, "close-tape-panel" ) ? nil : @(getenv( "FUSE_TEST_SAVE" ));
       } ) );
   }
-  if( !strncmp( mode, "replay-panel", 12 ) ) {
+  if( !strncmp( mode, "interactive-", 12 ) ) {
+    method_setImplementation( class_getInstanceMethod( FuseController.class, @selector(chooseReplayMovie) ),
+      imp_implementationWithBlock( ^NSString *(id receiver) {
+        assert( NSThread.isMainThread && panel_count == 1 && mapping_count == 2 && !movie_panels++ );
+        if( strstr( mode, "-cancel" ) ) return nil;
+        return strstr( mode, "-failure" ) ? @"missing/movie.fmf" : @"movie.fmf";
+      } ) );
+  }
+  if( !strncmp( mode, "replay-panel", 12 ) || !strncmp( mode, "interactive-", 12 ) ) {
     method_setImplementation( class_getClassMethod( NSOpenPanel.class, @selector(openPanel) ),
                               imp_implementationWithBlock( ^id(id receiver) { return [ReplayPanelProbe new]; } ) );
     method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ), (IMP)answer_mapping );
@@ -267,6 +277,14 @@ answer_mapping( NSAlert *alert, SEL selector )
                     !strcmp( mode, "optional" );
       assert( startup_errors == ( failed ? 1 : 0 ) );
       if( !strcmp( mode, "diagnostics" ) ) assert( runtime_error );
+      if( !strncmp( mode, "interactive-", 12 ) ) {
+        NSArray *recent = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"] ?: @[];
+        if( strstr( mode, "-finder" ) ) {
+          assert( [[recent.firstObject lastPathComponent] isEqual:@"queued.tap"] && [recent[1] isEqual:@(getenv( "FUSE_TEST_REPLAY" ))] );
+        } else if( strstr( mode, "-open" ) || strstr( mode, "-quiet" ) || strstr( mode, "-recent" ) )
+          assert( [recent.firstObject isEqual:@(getenv( "FUSE_TEST_REPLAY" ))] );
+        else assert( [recent isEqual:previousRecents] );
+      }
       if( !strncmp( mode, "swap-", 5 ) ) {
         NSArray *recent = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"] ?: @[];
         if( !strstr( mode, "-eject" ) && ( strstr( mode, "-save" ) || strstr( mode, "-only" ) ||
@@ -423,6 +441,89 @@ prepare_dirty_mmc( BOOL zx )
 
 /* Observe the real reply delivery, including a fresh ID for a second
    question. Only alert and save-panel responses are supplied by the test. */
+static void
+check_interactive_open( Emulator *worker, const char *mode )
+{
+  BOOL movie = !!strstr( mode, "-movie" ), cancel = !!strstr( mode, "-cancel" );
+  BOOL early = cancel && ( !movie || strstr( mode, "-early" ) );
+  BOOL record = !!strstr( mode, "-record" ), resume = !!strstr( mode, "-continue" );
+  BOOL finder = !!strstr( mode, "-finder" );
+  const char *input = getenv( "FUSE_TEST_REPLAY" );
+  NSString *queuedPath = [[@(input) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"queued.tap"];
+  if( finder ) {
+    assert( [[NSData dataWithBytes:"\x03\x00\xff\x42\xbd" length:5] writeToFile:queuedPath atomically:YES] );
+    Method open = class_getInstanceMethod( Emulator.class, @selector(openFile:) );
+    void (*invoke)(id, SEL, const char *) = (void *)method_getImplementation( open );
+    __block int sequence = 0;
+    method_setImplementation( open, imp_implementationWithBlock( ^(Emulator *owner, const char *path) {
+      assert( !strcmp( path, sequence < 2 ? input : queuedPath.fileSystemRepresentation ) );
+      invoke( owner, @selector(openFile:), path );
+      if( ++sequence == 2 ) assert( [owner recordingState] & RecordingRZXPlayback );
+      if( sequence == 3 ) {
+        assert( [owner recordingState] == RecordingReady && [[owner tapeSnapshot][@"rows"] count] == 1 );
+        fprintf( stderr, "host-rom-engine: %s passed (queued Finder)\n", mode );
+        [owner stop];
+      }
+    } ) );
+  }
+  Method method = class_getInstanceMethod( Emulator.class, @selector(resolveMediaDecision:) );
+  void (*resolve)(id, SEL, BOOL (^)(void)) = (void *)method_getImplementation( method );
+  method_setImplementation( method, imp_implementationWithBlock( ^(Emulator *owner, BOOL (^reply)(void)) {
+    uint64_t old = [[owner valueForKey:@"pendingMediaID"] unsignedLongLongValue];
+    assert( ![owner runWorkerFrame:YES budget:0] );
+    if( !old ) assert( movie && rzx_playback && movie_panels == 1 );
+    resolve( owner, @selector(resolveMediaDecision:), reply );
+    if( [[owner valueForKey:@"decisionPending"] boolValue] ) {
+      uint64_t next = [[owner valueForKey:@"pendingMediaID"] unsignedLongLongValue];
+      assert( old && next != old && ( next || movie ) && ![owner runWorkerFrame:YES budget:0] );
+      assert( !reply() );
+      return;
+    }
+    assert( !reply() );
+    assert( panel_count == !( record || resume ) && movie_panels == ( movie && !early ) );
+    assert( mapping_count == ( early || strstr( mode, "-quiet" ) ? 0 : 2 ) );
+    RecordingState state = [owner recordingState];
+    assert( state & RecordingReady );
+    assert( !!( state & RecordingRZXWriting ) == ( record || resume ) );
+    assert( !!( state & RecordingRZXPlayback ) == !( cancel || record || resume ) );
+    assert( !!( state & RecordingMovieActive ) == ( movie && !cancel && !strstr( mode, "-failure" ) ) );
+    if( finder ) {
+      assert( [[owner valueForKey:@"pendingDocuments"] count] == 2 );
+      return;
+    }
+    if( state & RecordingMovieActive ) [owner movieStop];
+    if( state & RecordingRZXActive ) [owner rzxStop];
+    assert( [owner runWorkerFrame:YES budget:0] );
+    fprintf( stderr, "host-rom-engine: %s passed (interactive Open)\n", mode );
+    [owner stop];
+  } ) );
+  dispatch_async( dispatch_get_main_queue(), ^{
+    previousRecents = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"] ?: @[];
+    FuseController *controller = (FuseController *)NSApp.delegate;
+    EmulationSessionController *session = [EmulationSessionController instance];
+    if( strstr( mode, "-recent" ) ) {
+      NSMenuItem *item = [NSMenuItem new];
+      item.representedObject = @(input);
+      [controller openRecent:item];
+    } else if( strstr( mode, "-finder" ) ) {
+      [controller finishHostLaunch];
+      assert( [controller application:NSApp openFile:@(input)] );
+      assert( [controller application:NSApp openFile:@(input)] );
+      NSMutableString *queued = [queuedPath mutableCopy];
+      assert( [controller application:NSApp openFile:queued] );
+      [queued setString:@"changed.tap"];
+    } else {
+      [session pause];
+      if( record ) [session rzxRecord:getenv( "FUSE_TEST_RECORDING" ) fromSnapshot:getenv( "FUSE_TEST_SNAPSHOT" )];
+      else if( resume ) [session rzxContinueRecording:input];
+      else if( movie || strstr( mode, "-quiet" ) ) [session rzxStartPlayback:input movie:movie];
+      else [controller openFile:input];
+      [session unpause];
+    }
+    assert( !panel_count && !mapping_count && !movie_panels );
+  } );
+}
+
 static void
 check_runtime_change( Emulator *worker, const char *mode )
 {
@@ -983,6 +1084,11 @@ check_recording_commands( Emulator *worker )
   assert( fuse_host_copy_rzx_rollback_points( &points, &count ) == FUSE_HOST_OPERATION_OK );
   assert( count >= 2 );
   libspectrum_free( points );
+  libspectrum_word savedPC = z80.pc.w;
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  z80.pc.w = savedPC ^ 0x1234;
+  [worker rzxRollback];
+  assert( z80.pc.w == savedPC && ( [worker recordingState] & RecordingRZXWriting ) );
   assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
   [worker rzxStop];
   check_recording_menus( worker, 0 );
@@ -1362,7 +1468,8 @@ probe_host_rom_init( int argc, char **argv )
   BOOL replay = !strncmp( mode, "replay-", 7 );
   BOOL startup = launch_path || !strcmp( mode, "startup-actions" ) || !strcmp( mode, "plus3-snapshot" );
   BOOL document = !strcmp( mode, "document-open" );
-  if( fixture || replay || startup || document ) {
+  BOOL interactive = !strncmp( mode, "interactive-", 12 );
+  if( fixture || replay || startup || document || interactive ) {
     native.joystick_1_output = fixture ? JOYSTICK_TYPE_KEMPSTON : JOYSTICK_TYPE_NONE;
     native.joystick_2_output = fixture ? JOYSTICK_TYPE_SINCLAIR_1 : JOYSTICK_TYPE_NONE;
     native.joystick_keyboard_output = JOYSTICK_TYPE_NONE;
@@ -1528,6 +1635,12 @@ probe_host_rom_init( int argc, char **argv )
       for( int i = 0; i < 5; i++ ) assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
       assert( fuse_host_stop_rzx() == FUSE_HOST_OPERATION_OK );
     }
+    if( interactive ) {
+      cocoa_discard_startup_actions( &actions );
+      settings_free( &native );
+      check_interactive_open( [Emulator instance], mode );
+      return 0;
+    }
     if( swapping ) {
       cocoa_discard_startup_actions( &actions );
       settings_free( &native );
@@ -1658,9 +1771,12 @@ probe_host_rom_init( int argc, char **argv )
           FuseController *delegate = (FuseController *)NSApp.delegate;
           [delegate finishHostLaunch];
           assert( ![delegate takeHostLaunchFilesEndingCapture:YES] );
-          NSArray *recent = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"];
-          if( document ) assert( [recent.firstObject isEqual:@(getenv( "FUSE_TEST_LATE" ))] );
-          else assert( !recent.count );
+          /* Successful Open now publishes history asynchronously. */
+          dispatch_async( dispatch_get_main_queue(), ^{
+            NSArray *recent = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"];
+            if( document ) assert( [recent.firstObject isEqual:@(getenv( "FUSE_TEST_LATE" ))] );
+            else assert( !recent.count );
+          } );
           [[EmulationSessionController instance] submitMediaDecision:^BOOL{
             check_tape( document ? 1 : 0, 0 );
             assert( [worker runWorkerFrame:YES budget:0] && acquired == released );

@@ -32,6 +32,10 @@ def main():
                    'replay-cancel', 'replay-missing', 'replay-panel', 'replay-panel-cancel',
                    'replay-panel-quiet', 'replay-panel-quit', 'startup-actions', 'launch-path',
                    'document-empty', 'document-open',
+                   'interactive-open', 'interactive-cancel', 'interactive-quiet',
+                   'interactive-movie', 'interactive-movie-cancel', 'interactive-movie-failure',
+                   'interactive-movie-early-cancel', 'interactive-record', 'interactive-continue',
+                   'interactive-recent', 'interactive-finder',
                    'tape-alone', 'tape-failure', 'if2', 'mdr', 'mdr-full', 'mdr-inactive',
                    'dock', 'dock-ts', 'dock-missing', 'plus3', 'plus3-missing',
                    'sides-merge', 'sides-only', 'sides-quiet', 'sides-save', 'sides-cancel', 'sides-discard', 'sides-failure',
@@ -89,6 +93,12 @@ def main():
           command.append('--machine=48')
         if mode in ('snapshot-fixture', 'external-fixture'):
           env['FUSE_TEST_REPLAY'] = str(folder / (mode + '.rzx'))
+        if mode.startswith('interactive-'):
+          source = 'snapshot-fixture' if mode == 'interactive-continue' else 'external-fixture'
+          recording = work / 'input.rzx'
+          shutil.copyfile(folder / (source + '.rzx'), recording)
+          env['FUSE_TEST_REPLAY'] = str(recording)
+          command.extend(['--no-auto-load', '--no-joyprompt' if mode.endswith('-quiet') else '--joyprompt'])
         if mode.startswith('replay-'):
           source = 'snapshot-fixture' if mode == 'replay-embedded' else 'external-fixture'
           recording = work / 'input.rzx'

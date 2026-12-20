@@ -84,9 +84,13 @@ cocoa_present_media_question( fuse_open_request request, BOOL prompt, BOOL closi
     NSString *path = nil;
     cocoa_startup_choice choice = { UI_CONFIRM_JOYSTICK_NONE, FUSE_MEDIA_DECISION_CANCEL, NO };
     if( request.question == FUSE_OPEN_RZX_EXTERNAL_SNAPSHOT ) {
+      [[EmulationSessionController instance] releaseMouse];
       path = [[FuseController singleton] chooseReplaySnapshot];
     } else if( request.question == FUSE_OPEN_MAP_JOYSTICK ) {
-      if( prompt ) choice.joystick = [[FuseController singleton] chooseSnapshotJoystick:name inputs:inputs];
+      if( prompt ) {
+        [[EmulationSessionController instance] releaseMouse];
+        choice.joystick = [[FuseController singleton] chooseSnapshotJoystick:name inputs:inputs];
+      }
     } else if( request.question == FUSE_OPEN_MERGE_FLOPPY ) {
       choice.merge = YES; /* Legacy Cocoa confirms queries when Confirm Actions is off. */
       if( confirm ) {

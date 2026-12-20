@@ -48,16 +48,13 @@
 #include "fuse.h"
 #include "if1.h"
 #include "libspectrum.h"
-#include "rzx.h"
 #include "settings.h"
-#include "snapshot.h"
 #include "tape.h"
 #include "timer.h"
 #include "ui.h"
 #include "ui/cocoa/cocoaui.h"
 #include "uimedia.h"
 #include "uidisplay.h"
-#include "utils.h"
 
 static char* cocoaui_openpanel_get_filename( NSString *title, NSArray *fileTypes );
 static char* cocoaui_savepanel_get_filename( NSString *title, NSArray *fileTypes );
@@ -542,8 +539,6 @@ error:
 
     if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
 
-    [self addRecentSnapshot:filename];
-
     [self openFile:filename];
 
     free(filename);
@@ -585,11 +580,8 @@ rzx_idle( RecordingState state )
 
   if( !recording ) { [[EmulationSessionController instance] unpause]; return; }
 
-  [self openFile:recording];
-
+  [[EmulationSessionController instance] rzxStartPlayback:recording movie:NO];
   free( recording );
-
-  display_refresh_all();
 
   [[EmulationSessionController instance] unpause];
 }
@@ -621,8 +613,6 @@ rzx_idle( RecordingState state )
 
   free( recording );
 
-  ui_menu_activate( UI_MENU_ITEM_RECORDING, 1 );
-
   [[EmulationSessionController instance] unpause];
 }
 
@@ -640,19 +630,9 @@ rzx_idle( RecordingState state )
   recording = cocoaui_savepanel_get_filename( @"Start Recording", @[@"rzx"] );
   if( !recording ) { free( snap ); [[EmulationSessionController instance] unpause]; return; }
 
-  if( snapshot_read( snap ) ) {
-    free( snap ); free( recording ); [[EmulationSessionController instance] unpause]; return;
-  }
-
-  [[EmulationSessionController instance] rzxStartRecording:recording
-                                embedSnapshot:settings_current.embed_snapshot];
-
+  [[EmulationSessionController instance] rzxRecord:recording fromSnapshot:snap];
   free( snap );
   free( recording );
-
-  display_refresh_all();
-
-  ui_menu_activate( UI_MENU_ITEM_RECORDING, 1 );
 
   [[EmulationSessionController instance] unpause];
 }
@@ -660,31 +640,19 @@ rzx_idle( RecordingState state )
 - (IBAction)rzx_stop:(id)sender
 {
   [[EmulationSessionController instance] rzxStop];
-
-  ui_menu_activate( UI_MENU_ITEM_RECORDING, 0 );
 }
 
 - (IBAction)rzx_continue:(id)sender
 {
   char *rzx_filename;
-  int error;
-  
   if( !rzx_idle( recordingState ) ) return;
 
   [[EmulationSessionController instance] pause];
-
   rzx_filename = cocoaui_openpanel_get_filename( @"Continue Recording", rzxFileTypes );
   if( !rzx_filename ) { [[EmulationSessionController instance] unpause]; return; }
   
-  error = [[EmulationSessionController instance] rzxContinueRecording:rzx_filename];
-  
-  if( error != LIBSPECTRUM_ERROR_NONE ) {
-    ui_error( UI_ERROR_WARNING, "RZX file cannot be continued" );
-  }
-  
+  [[EmulationSessionController instance] rzxContinueRecording:rzx_filename];
   free( rzx_filename );
-  
-  ui_menu_activate( UI_MENU_ITEM_RECORDING, 1 );
   
   [[EmulationSessionController instance] unpause];
 }
@@ -936,7 +904,7 @@ save_as_exit:
 
 - (IBAction)movie_record_from_rzx:(id)sender
 {
-  char *rzx_file, *fmf_file;
+  char *rzx_file;
   
   if( !rzx_idle( recordingState ) || ( recordingState & RecordingMovieActive ) ) return;
   
@@ -945,22 +913,8 @@ save_as_exit:
   rzx_file = cocoaui_openpanel_get_filename( @"Load Recording", rzxFileTypes );
   if( !rzx_file ) { [[EmulationSessionController instance] unpause]; return; }
   
-  rzx_start_playback( rzx_file, 1 );
+  [[EmulationSessionController instance] rzxStartPlayback:rzx_file movie:YES];
   free( rzx_file );
-  display_refresh_all();
-  
-  if( [[EmulationSessionController instance] recordingState] & RecordingRZXPlayback ) {
-    fmf_file = cocoaui_savepanel_get_filename( @"Record Movie File", @[@"fmf"] );
-    if( !fmf_file ) {
-      [[EmulationSessionController instance] rzxStop];
-      [[EmulationSessionController instance] unpause];
-      return;
-    }
-    
-    [[EmulationSessionController instance] movieStartRecording:fmf_file];
-    
-    free( fmf_file );
-  }
   
   [[EmulationSessionController instance] unpause];
 }
@@ -1414,66 +1368,7 @@ save_as_exit:
 
 - (void)openFile:(const char *)filename
 {
-  char *snapshot;
-  utils_file file; libspectrum_id_t type;
-  libspectrum_class_t lsclass;
-  libspectrum_error libspec_error;
-  libspectrum_snap* snap;
-
-  if( !filename ) return;
-
-  /* A deferred Finder item can disappear while a dialog is open. Let the
-     normal file diagnostics report it and continue the remaining batch. */
-  if( utils_read_file( filename, &file ) ||
-      libspectrum_identify_file( &type, filename, file.buffer, file.length ) ||
-      libspectrum_identify_class( &lsclass, type ) ) {
-    utils_close_file( &file );
-    return;
-  }
-
-  if( lsclass != LIBSPECTRUM_CLASS_RECORDING ) {
-    utils_close_file( &file );
-    [[EmulationSessionController instance] openFile:filename];
-    return;
-  }
-
-  if( !rzx_idle( [[EmulationSessionController instance] recordingState] ) ) {
-    utils_close_file( &file );
-    return;
-  }
-
-  rzx = libspectrum_rzx_alloc();
-
-  libspec_error = libspectrum_rzx_read( rzx, file.buffer, file.length );
-  utils_close_file( &file );
-  if( libspec_error != LIBSPECTRUM_ERROR_NONE ) {
-    libspectrum_rzx_free( rzx );
-    rzx = NULL;
-    return;
-  }
-
-  snap = rzx_get_initial_snapshot();
-  if( !snap ) {
-    /* We need to load an external snapshot. */
-    snapshot = cocoaui_openpanel_get_filename( @"Load Replay Snapshot",
-                                               snapFileTypes );
-    if( !snapshot ) {
-      libspectrum_rzx_free( rzx );
-      rzx = NULL;
-      return;
-    }
-
-    [[EmulationSessionController instance] snapOpen:snapshot];
-
-    free( snapshot );
-  }
-
-  [self addRecentSnapshot:filename];
-
-  libspectrum_rzx_free( rzx );
-  rzx = NULL;
-
-  [[EmulationSessionController instance] rzxStartPlayback:filename];
+  if( filename ) [[EmulationSessionController instance] openFile:filename];
 }
 
 - (void)awakeFromNib
@@ -1490,18 +1385,9 @@ save_as_exit:
 {
   NSString *file = [fileMenu representedObject];
   if( !file ) return;
-  char *filename = strdup([file UTF8String]);
-
-  if( filename == NULL ) return;
-  
-  [self addRecentSnapshot:filename];
-
   [[EmulationSessionController instance] pause];
-
-  [self openFile:filename];
-
+  [self openFile:file.fileSystemRepresentation];
   [[EmulationSessionController instance] unpause];
-  free( filename );
 }
 
 - (void)addRecentSnapshotWithString:(NSString*)file
@@ -1709,6 +1595,16 @@ save_as_exit:
   return path;
 }
 
+- (NSString *)chooseReplayMovie
+{
+  char *filename = cocoaui_savepanel_get_filename( @"Record Movie File", @[@"fmf"] );
+  if( !filename ) return nil;
+  NSString *path = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:filename
+                                                                            length:strlen( filename )];
+  free( filename );
+  return path;
+}
+
 - (NSString *)chooseReplaySnapshot
 {
   char *filename = cocoaui_openpanel_get_filename( @"Load Replay Snapshot", snapFileTypes );
@@ -1850,8 +1746,7 @@ save_as_exit:
   for( NSString *path in late ) {
     if( [session isStopping] ) break;
     [session pause];
-    [self addRecentSnapshotWithString:path];
-    [self openFile:path.fileSystemRepresentation];
+    [session openDocument:path];
     [session unpause];
   }
 }
@@ -1885,8 +1780,7 @@ save_as_exit:
   EmulationSessionController *session = [EmulationSessionController instance];
   if( [session isStopping] ) return NO;
   [session pause];
-  [self addRecentSnapshot:fsrep];
-  [self openFile:fsrep];
+  [session openDocument:filename];
   [session unpause];
 
   return YES;

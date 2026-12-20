@@ -135,9 +135,12 @@ def main():
     for selector in ('snapshotWrite:', 'screenshotScrRead:', 'screenshotScrWrite:', 'tapeWrite:'):
       assert '-(int) ' + selector in header
       assert 'return ' in function(source, '-(int) ' + selector)
-  assert 'free( filename );' in function(controller, '- (void)openRecent:')
+  recent = function(controller, '- (void)openRecent:')
+  assert 'file.fileSystemRepresentation' in recent and 'strdup(' not in recent
+  assert 'addRecentSnapshot' not in recent
   rzx = function(controller, '- (IBAction)rzx_start_snap:')
-  assert rzx.count('free( snap );') == 3
+  assert rzx.count('free( snap );') == 2 and 'free( recording );' in rzx
+  assert 'rzxRecord:recording fromSnapshot:snap' in rzx and 'snapshot_read(' not in rzx
   menu = ET.parse(ROOT / 'fusepb/xibs/MainMenu.xib')
   checks = []
   for slot, base in enumerate((30, 80)):

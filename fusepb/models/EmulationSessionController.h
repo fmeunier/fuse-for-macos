@@ -67,7 +67,7 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) setEmulationHz:(float)hz;
 
 -(void) openFile:(const char *)filename;
--(void) snapOpen:(const char *)filename;
+-(void) openDocument:(NSString *)path;
 -(int) tapeOpen:(const char *)filename;
 -(int) tapeWrite:(const char *)filename;
 -(void) tapeTogglePlay;
@@ -139,9 +139,10 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 
 -(bycopy NSString *) chooseDiskPath:(bycopy NSString *)title types:(bycopy NSArray *)types;
 -(void) diskSaved:(bycopy NSString *)path;
--(int) rzxStartPlayback:(const char *)filename;
+-(void) rzxStartPlayback:(const char *)filename movie:(BOOL)movie;
+-(void) rzxRecord:(const char *)filename fromSnapshot:(const char *)snapshot;
 -(int) rzxStartRecording:(const char *)filename embedSnapshot:(int)flag;
--(int) rzxContinueRecording:(const char *)filename;
+-(void) rzxContinueRecording:(const char *)filename;
 -(int) rzxFinaliseRecording:(const char *)filename;
 -(int) if2Insert:(const char *)filename;
 -(int) dckInsert:(const char *)filename;

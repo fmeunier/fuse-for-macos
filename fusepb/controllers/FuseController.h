@@ -97,6 +97,7 @@ typedef NS_OPTIONS( NSUInteger, MachineControls ) {
 - (void)finishHostLaunch;
 - (ui_confirm_joystick_t)chooseSnapshotJoystick:(NSString *)name inputs:(int)inputs;
 - (NSString *)chooseReplaySnapshot;
+- (NSString *)chooseReplayMovie;
 - (NSString *)chooseMediaSavePath:(NSString *)title types:(NSArray *)types;
 - (NSArray<NSString *> *)takeHostLaunchFilesEndingCapture:(BOOL)end;
 

@@ -546,6 +546,16 @@ publish_machine_catalogue( void )
   time = CFAbsoluteTimeGetCurrent();
   while( !fuse_exiting ) {
     @autoreleasepool {
+      if( pendingDocuments.count && !decisionPending && !pendingSettings.candidate ) {
+        [self pause];
+        while( pendingDocuments.count && [self canPerformPausedOperation] ) {
+          NSString *path = [[pendingDocuments.firstObject retain] autorelease];
+          [pendingDocuments removeObjectAtIndex:0];
+          [self openFile:path.fileSystemRepresentation];
+        }
+        if( fuse_exiting ) break;
+        [self unpause];
+      }
       if( pendingInput.count ) [self drainInput];
       [self publishMouseEnabledIfNeeded];
       [self publishDiskMenusIfNeeded];
@@ -567,6 +577,11 @@ publish_machine_catalogue( void )
   g_hash_table_destroy( unicode_keysyms_hash );
   g_hash_table_destroy( recreated_keysyms_hash );
   reset_keystate();
+  [pendingDocuments release];
+  pendingDocuments = nil;
+  [movieChooser release];
+  movieChooser = nil;
+  replayToMovie = NO;
   pendingMediaID = 0;
   [pendingMediaPath release];
   pendingMediaPath = nil;
@@ -752,23 +767,32 @@ publish_machine_catalogue( void )
 
 -(void) openFile:(const char *)filename
 {
-  if( decisionPending ) return;
-  utils_open_file( filename, auto_load_is_enabled(), NULL );
-
-  display_refresh_all();
+  if( ![self canPerformPausedOperation] || !filename ) return;
+  /* Generic Open stops an active RZX before identifying the input. Keep
+     Cocoa's refusal to replace a running session with another replay. */
+  if( rzx_recording || rzx_playback ) {
+    utils_file file;
+    utils_file_init( &file, filename );
+    BOOL refuse = utils_file_identify( &file ) || file.file_class == LIBSPECTRUM_CLASS_RECORDING;
+    utils_file_free( &file );
+    if( refuse ) return;
+  }
+  fuse_open_request request;
+  fuse_host_operation_result result = fuse_host_open_file( filename, &request );
+  [self beginMediaChange:result request:request incoming:filename closing:NO];
 }
 
--(void) snapOpen:(const char *)filename
+-(void) openDocument:(bycopy NSString *)path
 {
-  if( decisionPending ) return;
-  snapshot_read( filename );
-
-  display_refresh_all();
-}
-
--(int) tapeOpen:(const char *)filename
-{
-  return ![self canPerformPausedOperation] || tape_open( filename, 0 );
+  if( !path.length || fuse_exiting || machineFailure ) return;
+  /* Finder may deliver several documents while a previous one is asking
+     a question. Keep their order without reusing the startup cursor. */
+  if( !decisionPending && !pendingDocuments.count && !pendingSettings.candidate ) {
+    [self openFile:path.fileSystemRepresentation];
+    return;
+  }
+  if( !pendingDocuments ) pendingDocuments = [NSMutableArray new];
+  [pendingDocuments addObject:[NSString stringWithString:path]];
 }
 
 /* Core notifications can run inside a host operation. Only mark the
@@ -897,14 +921,18 @@ publish_media_recent( NSString *path )
   case FUSE_OPEN_SAVE_FLOPPY: kind = RuntimeDiskSave; break;
   case FUSE_OPEN_MERGE_FLOPPY: kind = RuntimeDiskMerge; break;
   case FUSE_OPEN_SAVE_MASS_STORAGE: kind = RuntimeStorageSave; break;
+  case FUSE_OPEN_MAP_JOYSTICK: kind = RuntimeJoystick; break;
+  case FUSE_OPEN_RZX_EXTERNAL_SNAPSHOT: kind = RuntimeExternalSnapshot; break;
   default: return;
   }
   pendingMediaID = request.id;
   pendingMediaQuestion = kind;
-  cocoa_present_media_question( request, NO, closing,
+  cocoa_present_media_question( request, settings_current.joy_prompt, closing,
     ^( fuse_media_decision_id identifier, fuse_open_question question,
        cocoa_startup_choice choice, NSString *path ) {
       [[EmulationSessionController instance] submitMediaDecision:^BOOL{
+        if( kind == RuntimeJoystick || kind == RuntimeExternalSnapshot )
+          return [self answerReplay:identifier question:kind joystick:choice.joystick path:path];
         return [self answerMedia:identifier question:kind choice:choice.media path:path merge:choice.merge];
       }];
     } );
@@ -915,7 +943,10 @@ publish_media_recent( NSString *path )
 {
   cocoa_invalidate_disk_menus();
   if( result == FUSE_HOST_OPERATION_OK && filename ) publish_media_recent( @(filename) );
-  if( result != FUSE_HOST_OPERATION_NEEDS_DECISION ) return;
+  if( result != FUSE_HOST_OPERATION_NEEDS_DECISION ) {
+    [self finishReplayIfNeeded:result];
+    return;
+  }
   pendingMediaPath = filename ? [@(filename) copy] : nil;
   decisionPending = YES;
   [self stopEmulationTimer];
@@ -955,6 +986,31 @@ publish_media_recent( NSString *path )
   return [self finishRuntimeAnswer:result next:next];
 }
 
+-(BOOL) answerReplay:(uint64_t)identifier question:(RuntimeMediaQuestion)kind
+            joystick:(ui_confirm_joystick_t)joystick path:(NSString *)path
+{
+  if( !decisionPending || !identifier || identifier != pendingMediaID ||
+      kind != pendingMediaQuestion || fuse_exiting || machineFailure ) return NO;
+  fuse_open_request next = { 0 };
+  fuse_host_operation_result result;
+  if( kind == RuntimeExternalSnapshot ) {
+    if( path && !path.fileSystemRepresentation ) return NO;
+    result = fuse_host_answer_rzx_external_snapshot( identifier, path.fileSystemRepresentation, &next );
+  } else if( kind == RuntimeJoystick && !path ) {
+    fuse_host_joystick slot;
+    switch( joystick ) {
+    case UI_CONFIRM_JOYSTICK_NONE: break;
+    case UI_CONFIRM_JOYSTICK_KEYBOARD: slot = FUSE_HOST_JOYSTICK_KEYBOARD; break;
+    case UI_CONFIRM_JOYSTICK_JOYSTICK_1: slot = FUSE_HOST_JOYSTICK_1; break;
+    case UI_CONFIRM_JOYSTICK_JOYSTICK_2: slot = FUSE_HOST_JOYSTICK_2; break;
+    default: return NO;
+    }
+    result = fuse_host_answer_snapshot_joystick( identifier,
+      joystick == UI_CONFIRM_JOYSTICK_NONE ? NULL : &slot, &next );
+  } else return NO;
+  return [self finishRuntimeAnswer:result next:next];
+}
+
 -(BOOL) finishRuntimeAnswer:(fuse_host_operation_result)result next:(fuse_open_request)next
 {
   if( result == FUSE_HOST_OPERATION_BUSY || result == FUSE_HOST_OPERATION_INVALID_ARGUMENT ||
@@ -969,7 +1025,7 @@ publish_media_recent( NSString *path )
   pendingMediaPath = nil;
   pendingMediaID = 0;
   cocoa_invalidate_disk_menus();
-  return YES;
+  return [self finishReplayIfNeeded:result];
 }
 
 -(int) tapeOpen:(const char *)filename
@@ -1602,9 +1658,47 @@ apply_adapter_edits( NSDictionary *edits )
   return [self submitSettings:@{ key: @(!current) }];
 }
 
--(int) rzxStartPlayback:(const char *)filename
+-(void) rzxStartPlayback:(const char *)filename movie:(BOOL)movie
 {
-  return rzx_start_playback( filename, 0 );
+  if( ![self canPerformPausedOperation] ) return;
+  RecordingState state = [self recordingState];
+  if( !state || ( state & RecordingRZXActive ) || ( movie && ( state & RecordingMovieActive ) ) ) return;
+  fuse_open_request request;
+  fuse_host_operation_result result = fuse_host_play_rzx( filename, &request );
+  replayToMovie = movie;
+  [self beginMediaChange:result request:request incoming:movie ? NULL : filename closing:NO];
+}
+
+/* The combined host operation requires a preauthorized FMF path. Cocoa
+   chooses it *after* replay questions, before allowing the first frame. */
+-(BOOL) finishReplayIfNeeded:(fuse_host_operation_result)result
+{
+  if( !replayToMovie ) return YES;
+  replayToMovie = NO;
+  if( result != FUSE_HOST_OPERATION_OK || !rzx_playback ) return YES;
+  decisionPending = YES;
+  [self stopEmulationTimer];
+  NSObject *token = movieChooser = [NSObject new];
+  dispatch_async( dispatch_get_main_queue(), ^{
+    EmulationSessionController *session = [EmulationSessionController instance];
+    if( [session isStopping] ) return;
+    [session releaseMouse];
+    NSString *target = [[FuseController singleton] chooseReplayMovie];
+    [session submitMediaDecision:^BOOL{
+      if( !decisionPending || movieChooser != token ) return NO;
+      [movieChooser release];
+      movieChooser = nil;
+      if( !rzx_playback ) return YES;
+      NSUInteger first = hostDiagnostics.count;
+      fuse_host_operation_result status = target ? fuse_host_start_movie( target.fileSystemRepresentation ) :
+                                                  fuse_host_stop_rzx();
+      if( status != FUSE_HOST_OPERATION_OK && first == hostDiagnostics.count )
+        cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR,
+          target ? "Could not start movie recording." : "Could not stop replay." );
+      return YES;
+    }];
+  } );
+  return NO;
 }
 
 -(RecordingState) recordingState
@@ -1658,21 +1752,11 @@ apply_adapter_edits( NSDictionary *edits )
 
 -(void) rzxRollback
 {
-  libspectrum_snap *snap;
-  libspectrum_error error;
-
-  if( !rzx_recording ) return;
-
+  if( !( [self recordingState] & RecordingRZXWriting ) ) return;
   [self pause];
-
-  error = libspectrum_rzx_rollback( rzx, &snap );
-  if( error ) { [self unpause]; return; }
-
-  error = snapshot_copy_from( snap );
-  if( error ) { [self unpause]; return; }
-
-  libspectrum_rzx_start_input( rzx, tstates );
-
+  fuse_open_request request;
+  fuse_host_operation_result result = fuse_host_rollback_rzx( &request );
+  [self beginMediaChange:result request:request incoming:NULL closing:NO];
   [self unpause];
 }
 
@@ -1688,9 +1772,24 @@ apply_adapter_edits( NSDictionary *edits )
                          failure:"Could not stop the RZX session."];
 }
 
--(int) rzxContinueRecording:(const char *)filename
+-(void) rzxRecord:(const char *)filename fromSnapshot:(const char *)snapshot
 {
-  return rzx_continue_recording(filename);
+  if( ![self canPerformPausedOperation] ) return;
+  fuse_open_request request;
+  fuse_host_operation_result result = fuse_host_record_rzx_from_snapshot(
+    snapshot, filename, settings_current.embed_snapshot, &request );
+  [self beginMediaChange:result request:request incoming:NULL closing:NO];
+}
+
+-(void) rzxContinueRecording:(const char *)filename
+{
+  if( ![self canPerformPausedOperation] ) return;
+  NSUInteger first = hostDiagnostics.count;
+  fuse_open_request request;
+  fuse_host_operation_result result = fuse_host_continue_rzx_recording( filename, &request );
+  if( result == FUSE_HOST_OPERATION_MEDIA_ERROR && first == hostDiagnostics.count )
+    cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_WARNING, "RZX file cannot be continued" );
+  [self beginMediaChange:result request:request incoming:NULL closing:NO];
 }
 
 -(int) rzxFinaliseRecording:(const char *)filename
