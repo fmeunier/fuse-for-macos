@@ -23,158 +23,91 @@
 
 */
 
-#include <config.h>
-
 #import "RollbackController.h"
-
 #import "EmulationSessionController.h"
-
-#include "machine.h"
-#include "rzx.h"
-#include "snapshot.h"
-
-static void
-add_point_details( gpointer data, void *user_data );
 
 @implementation RollbackController
 
 - (id)init
 {
-  tableContents = nil;
-
-  self = [super initWithWindowNibName:@"Rollback"];
-
-  [self setWindowFrameAutosaveName:@"RollbackWindow"];
-
-  return self;
+  return [super initWithWindowNibName:@"Rollback"];
 }
 
-- (void)awakeFromNib
+- (void)windowDidLoad
 {
+  [super windowDidLoad];
+  [self setWindowFrameAutosaveName:@"RollbackWindow"];
+  self.window.delegate = self;
   [rollbackPoints setTarget:self];
   [rollbackPoints setDoubleAction:@selector(rollbackPointsDoubleAction:)];
 }
 
-- (void)dealloc
+- (void)showWindow:(id)sender
 {
-  [tableContents removeAllObjects];
-  
-  [tableContents release];
-  
-  tableContents = nil;
-  
-  [rollbackPoints reloadData];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  if( frames || [session isStopping] ) return;
+  [session pause];
+  NSDictionary *snapshot = [[session rollbackSnapshot] retain];
+  if( snapshot ) {
+    frames = snapshot[@"frames"];
+    [super showWindow:sender];
+    [rollbackPoints reloadData];
+    [rollbackPoints deselectAll:self];
+    [okButton setEnabled:NO];
 
-  [super dealloc];
+    NSModalResponse response = [NSApp runModalForWindow:self.window];
+    NSInteger point = response == NSModalResponseOK ? rollbackPoints.selectedRow : -1;
+    [self.window close];
+    frames = nil;
+    [rollbackPoints reloadData];
+
+    /* End this panel before a restore can ask about joystick mappings. */
+    if( ![session rollbackTo:point snapshot:snapshot] && point >= 0 ) NSBeep();
+    [snapshot release];
+  }
+  [session unpause];
 }
 
 - (IBAction)apply:(id)sender
 {
-  libspectrum_snap *snap;
-  libspectrum_error error;
-
-  if( [rollbackPoints numberOfSelectedRows] ) {
-
-    error = libspectrum_rzx_rollback_to( rzx, &snap,
-                                         [rollbackPoints selectedRow] );
-    if( error ) [self cancel:self];
-
-    error = rzx_start_after_rollback( snap );
-    if( error ) [self cancel:self];
-  }
-
-  [self cancel:self];
+  NSInteger row = rollbackPoints.selectedRow;
+  if( row >= 0 && (NSUInteger)row < frames.count ) [NSApp stopModalWithCode:NSModalResponseOK];
 }
 
 - (IBAction)cancel:(id)sender
 {
-    [NSApp stopModal];
-    [[self window] close];
-
-    [[EmulationSessionController instance] unpause];
+  [NSApp stopModalWithCode:NSModalResponseCancel];
 }
 
-- (void)showWindow:(id)sender
+- (BOOL)windowShouldClose:(NSWindow *)window
 {
-  [[EmulationSessionController instance] pause];
-  
-  [super showWindow:sender];
-
-  [self update];
-
-  [okButton setEnabled:NO];
-
-  [NSApp runModalForWindow:[self window]];
+  if( NSApp.modalWindow != window ) return YES;
+  [self cancel:self];
+  return NO;
 }
 
-- (int)numberOfRowsInTableView:(NSTableView *)table
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table
 {
-  if( tableContents != nil )
-    return [tableContents count];
-    
-  return 0;
+  return frames.count;
 }
 
-- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)col row:(int)row
+- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row
 {
-  id record, value;
-	
-  NSParameterAssert(row >= 0 && row < [tableContents count]);
-  record = [tableContents objectAtIndex:row];
-  value = [record valueForKey:[col identifier]];
-  return value;
+  if( row < 0 || (NSUInteger)row >= frames.count ) return nil;
+  /* Retain the existing 50-frame time labels; selection uses the ordinal. */
+  return [NSString stringWithFormat:@"%.2f", [frames[row] doubleValue] / 50.0];
 }
 
-- (void)update
+- (void)tableViewSelectionDidChange:(NSNotification *)notification
 {
-  GSList *rollback_points = rzx_get_rollback_list( rzx );
-
-  if( tableContents ) [tableContents release];
-
-  tableContents = [NSMutableArray arrayWithCapacity:10];
-  
-  [tableContents retain];
-
-  g_slist_foreach( rollback_points, add_point_details, tableContents );
-
-  [rollbackPoints reloadData];
-
-  [rollbackPoints deselectAll:self];
-}
-
-- (void)tableViewSelectionDidChange:(NSNotification *)aNotification
-{
-  int row;
-  
-  row = [rollbackPoints selectedRow];
-
-  if( row < 0 || row >= [tableContents count] ) {
-    [okButton setEnabled:NO];
-    return;
-  }
-
-  [okButton setEnabled:YES];
+  NSInteger row = rollbackPoints.selectedRow;
+  [okButton setEnabled:row >= 0 && (NSUInteger)row < frames.count];
 }
 
 - (void)rollbackPointsDoubleAction:(id)sender
 {
-  int row = [rollbackPoints clickedRow];
- 
-  if( row < 0 || row >= [tableContents count] ) return;
-  
-  [self apply:self];
+  if( rollbackPoints.clickedRow >= 0 && rollbackPoints.clickedRow == rollbackPoints.selectedRow )
+    [self apply:sender];
 }
 
 @end
-
-static void
-add_point_details( gpointer point, void *user_data )
-{
-  NSMutableArray *tableContents = (NSMutableArray *)user_data;
-  NSString *seconds;
-
-  seconds = [NSString stringWithFormat:@"%.2f", 
-              GPOINTER_TO_INT( point ) / 50.0 ];
-  [tableContents addObject:@{@"seconds": seconds}
-  ];
-}

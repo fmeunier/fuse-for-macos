@@ -52,7 +52,8 @@ static int worker_debugger_park(worker_debugger *worker, worker_debugger_stop *s
 @interface TestEmulator : NSObject {
 @public
   int isPaused;
-  BOOL hostPauseOwned, releasePending, decisionPending, audioWaiting, joystickFocused;
+  BOOL hostPauseOwned, releasePending, decisionPending, audioWaiting, joystickFocused, rollbackPending;
+  uint64_t rollbackGeneration;
   id timer, machineFailure, exitPreferences;
   CFAbsoluteTime time;
   double timerInterval;
@@ -66,6 +67,7 @@ static int worker_debugger_park(worker_debugger *worker, worker_debugger_stop *s
 - (id)init { if((self = [super init])) { timer = self; timerInterval = .005; } return self; }
 - (id)exitPreferenceSnapshot { return nil; }
 - (void)captureTurnExitPreferences { exit_captures++; }
+- (void)refreshStoppedDebugger { assert(0); }
 - (void)publishDebuggerStop:(worker_debugger_stop *)stop { assert(*stop); }
 - (void)stopEmulationTimer { stops++; timer = nil; }
 - (void)startEmulationTimer { starts++; timer = self; }

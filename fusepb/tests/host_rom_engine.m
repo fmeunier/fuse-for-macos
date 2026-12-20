@@ -4,6 +4,7 @@
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import "controllers/FuseController.h"
+#import "controllers/RollbackController.h"
 #import "models/Emulator.h"
 
 #include <assert.h>
@@ -511,6 +512,72 @@ check_quit( Emulator *worker, const char *mode )
   } ) );
   dispatch_async( dispatch_get_main_queue(), ^{
     [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
+  } );
+}
+
+static void
+check_bookmark_panel( Emulator *worker )
+{
+  /* Three snapshots plus a subsequent frame which is not a bookmark. */
+  settings_current.joystick_1_output = JOYSTICK_TYPE_KEMPSTON;
+  settings_current.joystick_2_output = JOYSTICK_TYPE_SINCLAIR_1;
+  z80.pc.w = 0x8123;
+  assert( ![worker rzxStartRecording:"bookmarks.rzx" embedSnapshot:1] );
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  z80.pc.w = 0x8234;
+  [worker rzxInsertSnap];
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  z80.pc.w = 0x8345;
+  [worker rzxInsertSnap];
+  assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
+  settings_current.joystick_1_output = settings_current.joystick_2_output = JOYSTICK_TYPE_NONE;
+  [worker pause];
+  NSDictionary *original = [worker rollbackSnapshot];
+  assert( [original[@"frames"] isEqual:( @[ @0, @1, @2 ] )] );
+  Method method = class_getInstanceMethod( Emulator.class, @selector(resolveMediaDecision:) );
+  void (*resolve)(id, SEL, BOOL (^)(void)) = (void *)method_getImplementation( method );
+  method_setImplementation( method, imp_implementationWithBlock( ^(Emulator *owner, BOOL (^reply)(void)) {
+    assert( ![owner runWorkerFrame:YES budget:0] );
+    resolve( owner, @selector(resolveMediaDecision:), reply );
+    assert( !reply() );
+    if( [[owner valueForKey:@"decisionPending"] boolValue] ) {
+      assert( mapping_count == 1 && ![owner rollbackSnapshot] );
+      return;
+    }
+    assert( mapping_count == 2 && z80.pc.w == 0x8234 && rzx_recording );
+    assert( [[owner valueForKey:@"isPaused"] intValue] == 1 );
+    assert( [[owner rollbackSnapshot][@"frames"] isEqual:( @[ @0, @1 ] )] );
+    assert( [original[@"frames"] count] == 3 && ![owner rollbackTo:0 snapshot:original] );
+    [owner unpause];
+    assert( [owner runWorkerFrame:YES budget:0] );
+    [owner rzxStop];
+    assert( !rzx_recording );
+    fprintf( stderr, "host-rom-engine: interactive-bookmark passed (panel, chained mapping and resume)\n" );
+    [owner stop];
+  } ) );
+  dispatch_async( dispatch_get_main_queue(), ^{
+    previousRecents = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"] ?: @[];
+    FuseController *controller = [FuseController singleton];
+    for( int pass = 0; pass < 3; pass++ ) {
+      __block BOOL checked = NO;
+      NSTimer *timer = [NSTimer timerWithTimeInterval:0.05 repeats:NO block:^(NSTimer *unused) {
+        RollbackController *panel = [controller valueForKey:@"rollbackController"];
+        NSTableView *table = [panel valueForKey:@"rollbackPoints"];
+        NSButton *ok = [panel valueForKey:@"okButton"];
+        assert( panel.window == NSApp.modalWindow && table.numberOfRows == 3 && !ok.enabled );
+        assert( [[panel tableView:table objectValueForTableColumn:table.tableColumns.firstObject row:1]
+                  isEqual:@"0.02"] );
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+        assert( ok.enabled );
+        checked = YES;
+        if( !pass ) [panel cancel:nil];
+        else if( pass == 1 ) [panel.window performClose:nil];
+        else [ok performClick:nil];
+      }];
+      [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
+      [controller showRollbackPane:nil];
+      assert( checked && !NSApp.modalWindow && !mapping_count );
+    }
   } );
 }
 
@@ -1157,6 +1224,20 @@ check_recording_commands( Emulator *worker )
   assert( fuse_host_copy_rzx_rollback_points( &points, &count ) == FUSE_HOST_OPERATION_OK );
   assert( count >= 2 );
   libspectrum_free( points );
+  assert( ![worker rollbackSnapshot] );
+  [worker pause];
+  NSDictionary *old = [worker rollbackSnapshot];
+  NSDictionary *current = [worker rollbackSnapshot];
+  assert( old && current && ![worker rollbackTo:0 snapshot:old] );
+  assert( ![worker rollbackTo:count snapshot:current] );
+  assert( ![worker rollbackTo:0 snapshot:current] );
+  current = [worker rollbackSnapshot];
+  assert( ![worker rollbackTo:-1 snapshot:current] && ![worker rollbackTo:0 snapshot:current] );
+  current = [worker rollbackSnapshot];
+  [worker unpause];
+  [worker pause];
+  assert( ![worker rollbackTo:0 snapshot:current] );
+  [worker unpause];
   libspectrum_word savedPC = z80.pc.w;
   assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
   z80.pc.w = savedPC ^ 0x1234;
@@ -1177,6 +1258,22 @@ check_recording_commands( Emulator *worker )
   [worker pause];
   assert( [worker resetMachineHard:NO] == FUSE_HOST_OPERATION_OK );
   check_recording_menus( worker, 0 );
+  [worker unpause];
+
+  /* An ordinal and identical timestamps do not identify a recording. */
+  [worker pause];
+  assert( ![worker rzxStartRecording:"first.rzx" embedSnapshot:1] );
+  old = [worker rollbackSnapshot];
+  [worker rzxStop];
+  z80.pc.w = 0x8210;
+  assert( ![worker rzxStartRecording:"second.rzx" embedSnapshot:1] );
+  z80.pc.w = 0x8320;
+  assert( ![worker rollbackTo:0 snapshot:old] && z80.pc.w == 0x8320 );
+  current = [worker rollbackSnapshot];
+  assert( [current[@"frames"] isEqual:old[@"frames"]] );
+  assert( [worker rollbackTo:0 snapshot:current] && z80.pc.w == 0x8210 );
+  assert( ![worker rollbackTo:0 snapshot:current] && rzx_recording );
+  [worker rzxStop];
   [worker unpause];
 
   int competition = settings_current.competition_mode;
@@ -1718,7 +1815,8 @@ probe_host_rom_init( int argc, char **argv )
     if( interactive ) {
       cocoa_discard_startup_actions( &actions );
       settings_free( &native );
-      check_interactive_open( [Emulator instance], mode );
+      if( !strcmp( mode, "interactive-bookmark" ) ) check_bookmark_panel( [Emulator instance] );
+      else check_interactive_open( [Emulator instance], mode );
       return 0;
     }
     if( swapping ) {

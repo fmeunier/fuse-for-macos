@@ -38,7 +38,7 @@ def main():
                    'interactive-open', 'interactive-cancel', 'interactive-quiet',
                    'interactive-movie', 'interactive-movie-cancel', 'interactive-movie-failure',
                    'interactive-movie-early-cancel', 'interactive-record', 'interactive-continue',
-                   'interactive-recent', 'interactive-finder',
+                   'interactive-recent', 'interactive-finder', 'interactive-bookmark',
                    'tape-alone', 'tape-failure', 'if2', 'mdr', 'mdr-full', 'mdr-inactive',
                    'dock', 'dock-ts', 'dock-missing', 'plus3', 'plus3-missing',
                    'sides-merge', 'sides-only', 'sides-quiet', 'sides-save', 'sides-cancel', 'sides-discard', 'sides-failure',
@@ -96,7 +96,9 @@ def main():
           command.append('--machine=48')
         if mode in ('snapshot-fixture', 'external-fixture'):
           env['FUSE_TEST_REPLAY'] = str(folder / (mode + '.rzx'))
-        if mode.startswith('interactive-'):
+        if mode == 'interactive-bookmark':
+          command.append('--joyprompt')
+        elif mode.startswith('interactive-'):
           source = 'snapshot-fixture' if mode == 'interactive-continue' else 'external-fixture'
           recording = work / 'input.rzx'
           shutil.copyfile(folder / (source + '.rzx'), recording)

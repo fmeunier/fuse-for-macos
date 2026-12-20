@@ -506,6 +506,14 @@ overlay_item_state( ui_statusbar_state state )
 {
   [proxy_emulator rzxRollback];
 }
+-(NSDictionary *) rollbackSnapshot
+{
+  return [self isStopping] ? nil : [proxy_emulator rollbackSnapshot];
+}
+-(BOOL) rollbackTo:(NSInteger)point snapshot:(NSDictionary *)snapshot
+{
+  return ![self isStopping] && [proxy_emulator rollbackTo:point snapshot:snapshot];
+}
 -(void) rzxStop
 {
   [proxy_emulator rzxStop];

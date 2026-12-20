@@ -25,18 +25,12 @@
 #import <AppKit/AppKit.h>
 
 
-@interface RollbackController : NSWindowController
+@interface RollbackController : NSWindowController <NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate>
 {
   IBOutlet NSTableView *rollbackPoints;
   IBOutlet NSButton *okButton;
-  NSMutableArray *tableContents;
+  NSArray *frames;
 }
 - (IBAction)apply:(id)sender;
 - (IBAction)cancel:(id)sender;
-- (void)showWindow:(id)sender;
-- (void)awakeFromNib;
-- (int)numberOfRowsInTableView:(NSTableView *)table;
-- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)col row:(int)row;
-- (void)update;
-- (void)rollbackPointsDoubleAction:(id)sender;
 @end

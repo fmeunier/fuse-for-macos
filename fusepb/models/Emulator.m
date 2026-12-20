@@ -205,6 +205,10 @@ discard_settings_question( void )
   if( fuse_exiting || machineFailure ) return;
   if( !reply() || !decisionPending || fuse_exiting ) return;
   decisionPending = NO;
+  if( rollbackPending ) {
+    rollbackPending = NO;
+    [self refreshStoppedDebugger];
+  }
   time = CFAbsoluteTimeGetCurrent();
   [self startEmulationTimer];
 }
@@ -1122,6 +1126,8 @@ publish_media_recent( NSString *path )
   fuse_host_operation_result result;
 
   if( !isPaused || --isPaused ) return;
+  /* Execution can append or prune bookmarks after this pause ends. */
+  rollbackGeneration++;
 
   if( hostPauseOwned ) {
     result = fuse_host_set_paused( 0 );
@@ -1831,28 +1837,78 @@ apply_adapter_edits( NSDictionary *edits )
 {
   RecordingState state = [self recordingState];
   if( !( state & RecordingRZXWriting ) || ( state & RecordingCompetition ) ) return;
+  rollbackGeneration++;
   [self performRecordingOperation:^{ return fuse_host_insert_rzx_snapshot(); }
                          failure:"Could not insert a snapshot into the recording."];
 }
 
+/* Only snapshot blocks have rollback ordinals. The legacy list also
+   appended elapsed recording length, which is not a restore point. */
+-(NSArray *) rollbackFrames
+{
+  size_t *frames = NULL, count = 0;
+  if( ![self canPerformPausedOperation] ||
+      fuse_host_copy_rzx_rollback_points( &frames, &count ) != FUSE_HOST_OPERATION_OK ) return nil;
+  NSMutableArray *values = [NSMutableArray arrayWithCapacity:count];
+  for( size_t i = 0; i < count; i++ ) [values addObject:@(frames[i])];
+  libspectrum_free( frames );
+  return [NSArray arrayWithArray:values];
+}
+
+-(bycopy NSDictionary *) rollbackSnapshot
+{
+  NSArray *frames = [self rollbackFrames];
+  if( !frames ) return nil;
+  return @{ @"generation": @(++rollbackGeneration), @"frames": frames };
+}
+
+-(BOOL) performRollback:(NSInteger)point
+{
+  fuse_open_request request;
+  NSUInteger first = hostDiagnostics.count;
+  fuse_host_operation_result result = point < 0 ? fuse_host_rollback_rzx( &request ) :
+    fuse_host_rollback_rzx_to( (size_t)point, &request );
+  if( result == FUSE_HOST_OPERATION_MEDIA_ERROR && first == hostDiagnostics.count )
+    cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_ERROR, "Could not restore the recording bookmark." );
+  rollbackPending = result == FUSE_HOST_OPERATION_NEEDS_DECISION;
+  [self beginMediaChange:result request:request incoming:NULL closing:NO];
+  if( !rollbackPending ) [self refreshStoppedDebugger];
+  return result == FUSE_HOST_OPERATION_OK || rollbackPending;
+}
+
+-(BOOL) rollbackTo:(NSInteger)point snapshot:(bycopy NSDictionary *)snapshot
+{
+  /* A selection (including Cancel) consumes exactly one presentation.
+     A fresh list alone cannot distinguish two recordings with equal times. */
+  uint64_t generation = [snapshot[@"generation"] unsignedLongLongValue];
+  if( !generation || generation != rollbackGeneration ) return NO;
+  rollbackGeneration++;
+  if( point < 0 ) return NO;
+  NSArray *current = [self rollbackFrames];
+  if( (NSUInteger)point >= current.count || ![current isEqual:snapshot[@"frames"]] ) return NO;
+  return [self performRollback:point];
+}
+
 -(void) rzxRollback
 {
-  if( !( [self recordingState] & RecordingRZXWriting ) ) return;
+  RecordingState state = [self recordingState];
+  if( !( state & RecordingRZXWriting ) || ( state & RecordingCompetition ) ) return;
   [self pause];
-  fuse_open_request request;
-  fuse_host_operation_result result = fuse_host_rollback_rzx( &request );
-  [self beginMediaChange:result request:request incoming:NULL closing:NO];
+  rollbackGeneration++;
+  if( [self canPerformPausedOperation] ) [self performRollback:-1];
   [self unpause];
 }
 
 -(int) rzxStartRecording:(const char *)filename embedSnapshot:(int)flag
 {
+  rollbackGeneration++;
   return [self performRecordingOperation:^{ return fuse_host_start_rzx_recording( filename, flag ); }
                                  failure:"Could not start RZX recording."];
 }
 
 -(void) rzxStop
 {
+  rollbackGeneration++;
   [self performRecordingOperation:^{ return fuse_host_stop_rzx(); }
                          failure:"Could not stop the RZX session."];
 }
@@ -1861,6 +1917,7 @@ apply_adapter_edits( NSDictionary *edits )
 {
   if( ![self canPerformPausedOperation] ) return;
   fuse_open_request request;
+  rollbackGeneration++;
   fuse_host_operation_result result = fuse_host_record_rzx_from_snapshot(
     snapshot, filename, settings_current.embed_snapshot, &request );
   [self beginMediaChange:result request:request incoming:NULL closing:NO];
@@ -1871,6 +1928,7 @@ apply_adapter_edits( NSDictionary *edits )
   if( ![self canPerformPausedOperation] ) return;
   NSUInteger first = hostDiagnostics.count;
   fuse_open_request request;
+  rollbackGeneration++;
   fuse_host_operation_result result = fuse_host_continue_rzx_recording( filename, &request );
   if( result == FUSE_HOST_OPERATION_MEDIA_ERROR && first == hostDiagnostics.count )
     cocoa_copy_host_diagnostic( hostDiagnostics, FUSE_DIAGNOSTIC_WARNING, "RZX file cannot be continued" );

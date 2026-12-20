@@ -125,6 +125,8 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(RecordingState) recordingState;
 -(void) rzxInsertSnap;
 -(void) rzxRollback;
+-(NSDictionary *) rollbackSnapshot;
+-(BOOL) rollbackTo:(NSInteger)point snapshot:(NSDictionary *)snapshot;
 -(void) rzxStop;
 -(void) if1MdrNew:(int)drive;
 -(void) if1MdrInsert:(const char *)filename inDrive:(int)drive;
