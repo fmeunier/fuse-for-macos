@@ -79,6 +79,42 @@ run_worker_debugger( int argc, char **argv )
   assert( worker_debugger_turn( &worker, 0, 100 ) == FUSE_RUN_DEBUGGER_STOPPED );
   assert( worker_debugger_park( &worker, &pending ) == FUSE_HOST_OPERATION_OK );
   worker_debugger_stop_clear( &pending );
+  if( !edge ) {
+    /* A failed command must leave a usable stop, not resume execution. */
+    assert( worker_debugger_command( &worker, pending.generation, "", 0x8000,
+              &parsed, &pending ) == FUSE_HOST_OPERATION_OK );
+    assert( parsed == FUSE_HOST_OPERATION_INVALID_ARGUMENT && worker.stopped );
+    worker_debugger_stop_clear( &pending );
+    assert( worker_debugger_command( &worker, pending.generation,
+              "set 0x8100 0x76\nset z80:pc 0x8100\nset z80:sp 0x9000", 0x8100,
+              &parsed, &pending ) == FUSE_HOST_OPERATION_OK );
+    assert( parsed == FUSE_HOST_OPERATION_OK && pending.registers.pc.w == 0x8100 );
+    worker_debugger_stop_clear( &pending );
+    /* 1.10.2 bypasses the execute check only at the original stop PC.
+       Editing PC therefore stops at the new boundary before executing it. */
+    before = tstates;
+    assert( worker_debugger_resume( &worker, pending.generation, 1 ) == FUSE_HOST_OPERATION_OK );
+    assert( worker_debugger_turn( &worker, 0, 100 ) == FUSE_RUN_DEBUGGER_STOPPED );
+    assert( worker_debugger_park( &worker, &pending ) == FUSE_HOST_OPERATION_OK );
+    assert( !pending.registers.halted && pending.registers.pc.w == 0x8100 && tstates == before );
+    worker_debugger_stop_clear( &pending );
+    /* HALT repeats the same opcode address until an interrupt arrives. */
+    for( int i = 0; i < 2; i++ ) {
+      before = tstates;
+      assert( worker_debugger_resume( &worker, pending.generation, 1 ) == FUSE_HOST_OPERATION_OK );
+      assert( worker_debugger_turn( &worker, 0, 100 ) == FUSE_RUN_DEBUGGER_STOPPED );
+      assert( worker_debugger_park( &worker, &pending ) == FUSE_HOST_OPERATION_OK );
+      assert( pending.registers.halted && pending.registers.pc.w == 0x8100 && tstates == before + 4 );
+      worker_debugger_stop_clear( &pending );
+    }
+    assert( fuse_host_nmi() == FUSE_HOST_OPERATION_OK );
+    assert( worker_debugger_resume( &worker, pending.generation, 1 ) == FUSE_HOST_OPERATION_OK );
+    assert( worker_debugger_turn( &worker, 0, 100 ) == FUSE_RUN_DEBUGGER_STOPPED );
+    assert( worker_debugger_park( &worker, &pending ) == FUSE_HOST_OPERATION_OK );
+    assert( !pending.registers.halted && pending.registers.pc.w == 0x0066 );
+    assert( pending.registers.sp.w == 0x8ffe && pending.stack[0] == 0x8101 );
+    worker_debugger_stop_clear( &pending );
+  }
   assert( worker_debugger_command( &worker, pending.generation, "exit 0", 0,
             &parsed, &pending ) == FUSE_HOST_OPERATION_EXITING );
   assert( !worker.stopped && parsed == FUSE_HOST_OPERATION_OK );

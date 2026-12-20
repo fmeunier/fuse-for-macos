@@ -31,9 +31,11 @@ static int requests;
 @end
 @interface TestButton : NSObject { @public BOOL enabled; }
 - (void)setEnabled:(BOOL)value;
+- (BOOL)enabled;
 @end
 @implementation TestButton
 - (void)setEnabled:(BOOL)value { enabled = value; }
+- (BOOL)enabled { return enabled; }
 @end
 typedef void (^DebuggerRequest)(unsigned long long, unsigned short, NSString *);
 static void debugger_step(void) { assert(0); }
@@ -70,11 +72,15 @@ int main(void) {
     assert(sent == 1 && controller->requestPending && !controller->continueButton->enabled);
     [controller workerResumed:6];
     assert(!controller->breakButton->enabled);
-    [controller workerResumed:7];
-    assert(controller->breakButton->enabled);
-    controller->requestPending = NO;
+    [controller workerRejectedCommand:6];
+    assert(controller->requestPending);
+    [controller workerRejectedCommand:7];
+    assert(!controller->requestPending && controller->continueButton->enabled);
     [controller debugger_done_continue:nil];
     assert(sent == 2);
+    [controller workerResumed:7];
+    [controller workerRejectedCommand:7];
+    assert(controller->breakButton->enabled && controller->requestPending);
     [controller->continueButton release]; [controller->breakButton release]; [controller release];
   }
   puts("debugger-panel: passed (Break, Step, Continue, stale and duplicate actions)");
@@ -89,7 +95,7 @@ def main():
   worker = (ROOT / 'fusepb/models/Emulator.m').read_text()
   assert '[proxy_emulator cocoaBreak]' in method(session, '-(void) cocoaBreak\n')
   assert 'fuse_host_debugger_break()' in method(worker, '-(void) cocoaBreak\n')
-  signatures = ('- (void)sendWorkerCommand:', '- (void)workerResumed:',
+  signatures = ('- (void)sendWorkerCommand:', '- (void)workerResumed:', '- (void)workerRejectedCommand:',
                 '- (IBAction)debugger_break:', '- (IBAction)debugger_done_step:',
                 '- (IBAction)debugger_done_continue:')
   source = PREFIX + '\n'.join(method(controller, sig) for sig in signatures) + SUFFIX

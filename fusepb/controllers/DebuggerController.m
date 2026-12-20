@@ -190,6 +190,14 @@ static DebuggerController *singleton = nil;
   requestPending = YES;
 }
 
+- (void)workerRejectedCommand:(unsigned long long)generation
+{
+  if( generation != [workerDisplay[@"generation"] unsignedLongLongValue] || breakButton.enabled ) return;
+  requestPending = NO;
+  [continueButton setEnabled:YES];
+  [entry setEnabled:YES];
+}
+
 - (void)sendWorkerCommand:(NSString *)command
 {
   if( requestPending || !command.length ) return;

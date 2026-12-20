@@ -43,6 +43,7 @@ extern int fuse_host_add_custom_pok_trainer( size_t bank, size_t address, int va
 @interface EmulationSessionController : NSObject
 + (instancetype)instance;
 - (void)cocoaBreak;
+- (void)resetMachineHard:(BOOL)hard;
 - (void)keyDown:(NSEvent *)event;
 - (void)keyUp:(NSEvent *)event;
 - (void)mouseMoved:(NSEvent *)event;
@@ -965,6 +966,35 @@ check_panel( NSTimer *timer )
   }
   NSString *pc = [[panel valueForKey:@"PCText"] stringValue];
   NSUInteger stage = index++ - setup.count - 1;
+  if( stage >= 4 ) {
+    EmulationSessionController *session = [EmulationSessionController instance];
+    assert( [[panel valueForKey:@"entry"] isEnabled] );
+    if( stage == 4 ) {
+      assert( [[[panel valueForKey:@"BCText"] stringValue] isEqual:@"0xCAFE"] );
+      assert( [pc isEqual:@"0x8008"] );
+      [session resetMachineHard:NO];
+    } else if( stage == 5 ) {
+      assert( [pc isEqual:@"0x0000"] && ![display[@"top"] unsignedIntValue] );
+      [[panel valueForKey:@"entry"] setStringValue:@"set 0x8123 0"];
+      [panel debugger_cmd_evaluate:nil];
+    } else if( stage == 6 ) {
+      [[panel valueForKey:@"entry"] setStringValue:@"set z80:pc 0x8123"];
+      [panel debugger_cmd_evaluate:nil];
+    } else if( stage == 7 || stage == 8 ) {
+      /* The first Step stops at the edited PC, the second executes NOP. */
+      assert( [pc isEqual:@"0x8123"] );
+      [panel debugger_done_step:nil];
+    } else if( stage == 9 ) {
+      assert( [pc isEqual:@"0x8124"] );
+      [session resetMachineHard:YES];
+    } else {
+      assert( stage == 10 && [pc isEqual:@"0x0000"] && ![display[@"top"] unsignedIntValue] );
+      fprintf( stderr, "execution: stopped register edits and soft/hard reset passed\n" );
+      [timer invalidate];
+      quit_from_debugger( panel.window );
+    }
+    return;
+  }
   NSArray *labels = @[@"setup", @"write", @"step", @"read"];
   NSArray *expected = @[@"0x8000", @"0x8004", @"0x8005", @"0x8008"];
   NSUInteger remaining[] = { 2, 2, 2, 1 };
@@ -978,8 +1008,8 @@ check_panel( NSTimer *timer )
   } else if( stage < 3 ) {
     [panel debugger_done_continue:nil];
   } else {
-    [timer invalidate];
-    quit_from_debugger( panel.window );
+    [[panel valueForKey:@"entry"] setStringValue:@"set z80:bc 0xcafe"];
+    [panel debugger_cmd_evaluate:nil];
   }
 }
 

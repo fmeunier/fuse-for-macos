@@ -157,6 +157,12 @@ discard_settings_question( void )
   worker_debugger_stop next;
   fuse_host_operation_result parsed, result;
   if( fuse_exiting || !workerDebugger.stopped || generation != workerDebugger.generation ) return;
+  if( decisionPending || pendingSettings.candidate ) {
+    dispatch_async( dispatch_get_main_queue(), ^{
+      [[DebuggerController singleton] workerRejectedCommand:generation];
+    } );
+    return;
+  }
   NSDictionary *before = [self exitPreferenceSnapshot];
   result = worker_debugger_command( &workerDebugger, generation, [command UTF8String],
                                     top, &parsed, &next );
@@ -165,6 +171,9 @@ discard_settings_question( void )
     return;
   }
   if( result != FUSE_HOST_OPERATION_OK ) {
+    dispatch_async( dispatch_get_main_queue(), ^{
+      [[DebuggerController singleton] workerRejectedCommand:generation];
+    } );
     ui_error( UI_ERROR_ERROR, "Could not refresh debugger (status %d)", result );
     return;
   }
@@ -1053,16 +1062,18 @@ publish_media_recent( NSString *path )
   if( visible ) tapeDirty = YES;
 }
 
+-(void) refreshStoppedDebugger
+{
+  if( !workerDebugger.stopped || decisionPending || machineFailure || fuse_exiting ) return;
+  worker_debugger_stop stop;
+  if( worker_debugger_snapshot( &workerDebugger, &stop, -1 ) == FUSE_HOST_OPERATION_OK )
+    [self publishDebuggerStop:&stop];
+}
+
 -(void) cocoaBreak
 {
-  if( workerDebugger.stopped ) {
-    /* Reopen a parked stop, including after a failed display refresh. */
-    worker_debugger_stop stop;
-    if( worker_debugger_snapshot( &workerDebugger, &stop, -1 ) == FUSE_HOST_OPERATION_OK )
-      [self publishDebuggerStop:&stop];
-  } else {
-    fuse_host_debugger_break();
-  }
+  if( workerDebugger.stopped ) [self refreshStoppedDebugger];
+  else fuse_host_debugger_break();
 }
 
 -(void) pause
@@ -1367,6 +1378,7 @@ apply_adapter_edits( NSDictionary *edits )
     cocoa_merge_adapter_values( outcome.actual, edits );
     reply[@"values"] = cocoa_host_preference_values( outcome.actual );
     fuse_host_free_settings( outcome.actual );
+    [self refreshStoppedDebugger];
   }
   if( errors.count ) reply[@"message"] = [errors componentsJoinedByString:@"\n"];
   else if( outcome.rzx_stop_failed ) reply[@"message"] = @"Could not stop the RZX session.";
@@ -1425,6 +1437,7 @@ apply_adapter_edits( NSDictionary *edits )
   } else {
     /* Leave non-terminal host diagnostics for the normal delivery path. */
     selectionErrors = nil;
+    if( result == FUSE_HOST_OPERATION_OK ) [self refreshStoppedDebugger];
   }
   return result;
 }

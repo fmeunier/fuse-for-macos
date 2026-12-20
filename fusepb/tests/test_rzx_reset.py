@@ -95,6 +95,7 @@ static void fuse_host_free_settings(void *actual) { assert(0); }
 - (int)resetMachineHard:(BOOL)hard;
 @end
 @implementation TestEmulator
+- (void)refreshStoppedDebugger { assert(!machineFailure); }
 '''
 
 SUFFIX = r'''

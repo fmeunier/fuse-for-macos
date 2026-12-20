@@ -75,6 +75,8 @@ def exercise(executable, sound, home, early_break=False, settings_failure=False)
     if 'execution: logging errors and retry while stopped passed' not in output or not (home / 'retry.profile').is_file():
       raise RuntimeError('Missing logging failure/retry coverage')
   elif not settings_failure:
+    if 'execution: stopped register edits and soft/hard reset passed' not in output:
+      raise RuntimeError('Missing stopped debugger edit, Step and reset coverage')
     if not sound and 'execution: Settings ROM and printer sheets cancelled without edits' not in output:
       raise RuntimeError('Missing Settings chooser sheet coverage')
     if 'execution: browser selection, archive, tape, snapshot and screen exports passed' not in output:

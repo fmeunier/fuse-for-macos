@@ -82,6 +82,7 @@ typedef void (^DebuggerRequest)(unsigned long long generation, unsigned short to
 - (void)awakeFromNib;
 - (void)showWorkerDisplay:(NSDictionary *)display request:(DebuggerRequest)request;
 - (void)workerResumed:(unsigned long long)generation;
+- (void)workerRejectedCommand:(unsigned long long)generation;
 - (void)debugger_activate:(id)sender;
 - (void)debugger_deactivate:(NSNumber *)interruptable;
 - (void)debugger_update_breakpoints;
