@@ -250,7 +250,7 @@ overlay_item_state( ui_statusbar_state state )
 }
 -(void) tapeClear
 {
-  [proxy_emulator tapeClear];
+  if( ![self isStopping] ) [proxy_emulator tapeClear];
 }
 -(void) setTapeBrowserVisible:(BOOL)visible
 {
@@ -544,10 +544,6 @@ overlay_item_state( ui_statusbar_state state )
   [proxy_emulator multifaceRedButton];
 }
 
--(int) tapeClose
-{
-  return [proxy_emulator tapeClose];
-}
 -(bycopy NSString *) chooseDiskPath:(bycopy NSString *)title types:(bycopy NSArray *)types
 {
   return [[FuseController singleton] chooseMediaSavePath:title types:types];

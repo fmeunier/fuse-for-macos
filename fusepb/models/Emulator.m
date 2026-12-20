@@ -575,6 +575,9 @@ publish_machine_catalogue( void )
   g_hash_table_destroy( unicode_keysyms_hash );
   g_hash_table_destroy( recreated_keysyms_hash );
   reset_keystate();
+  pendingMediaID = 0;
+  [pendingMediaPath release];
+  pendingMediaPath = nil;
   discard_parked_startup( parkedStartup );
   parkedStartup = NULL;
   discard_settings_question();
@@ -757,6 +760,7 @@ publish_machine_catalogue( void )
 
 -(void) openFile:(const char *)filename
 {
+  if( decisionPending ) return;
   utils_open_file( filename, auto_load_is_enabled(), NULL );
 
   display_refresh_all();
@@ -764,6 +768,7 @@ publish_machine_catalogue( void )
 
 -(void) snapOpen:(const char *)filename
 {
+  if( decisionPending ) return;
   snapshot_read( filename );
 
   display_refresh_all();
@@ -861,13 +866,13 @@ copy_archive_entries( libspectrum_tape_block *block, void *context )
 
 -(void) tapeTogglePlay
 {
-  fuse_host_toggle_tape_play();
+  if( !decisionPending ) fuse_host_toggle_tape_play();
 }
 
 -(void) tapeToggleRecord
 {
   fuse_tape_info *info = NULL;
-  if( fuse_host_copy_tape_info( &info ) != FUSE_HOST_OPERATION_OK ) return;
+  if( decisionPending || fuse_host_copy_tape_info( &info ) != FUSE_HOST_OPERATION_OK ) return;
   if( info->recording ) fuse_host_stop_tape_recording();
   else if( settings_current.tape_traps )
     ui_error( UI_ERROR_WARNING, "Disable tape traps before starting tape recording." );
@@ -878,17 +883,112 @@ copy_archive_entries( libspectrum_tape_block *block, void *context )
 
 -(void) tapeRewind
 {
-  fuse_host_rewind_tape();
+  if( !decisionPending ) fuse_host_rewind_tape();
+}
+
+/* A chooser authorizes a path, not a successful insertion. Keep the
+   incoming path until the final reply, including any side-merge question. */
+static void
+publish_media_recent( NSString *path )
+{
+  if( !path ) return;
+  dispatch_async( dispatch_get_main_queue(), ^{
+    [[FuseController singleton] addRecentSnapshotWithString:path];
+  });
+}
+
+-(void) presentRuntimeQuestion:(fuse_open_request)request closing:(BOOL)closing
+{
+  RuntimeMediaQuestion kind;
+  switch( request.question ) {
+  case FUSE_OPEN_SAVE_TAPE: kind = RuntimeTapeSave; break;
+  case FUSE_OPEN_SAVE_FLOPPY: kind = RuntimeDiskSave; break;
+  case FUSE_OPEN_MERGE_FLOPPY: kind = RuntimeDiskMerge; break;
+  default: return;
+  }
+  pendingMediaID = request.id;
+  pendingMediaQuestion = kind;
+  cocoa_present_media_question( request, NO, closing,
+    ^( fuse_media_decision_id identifier, fuse_open_question question,
+       cocoa_startup_choice choice, NSString *path ) {
+      [[EmulationSessionController instance] submitMediaDecision:^BOOL{
+        return [self answerMedia:identifier question:kind choice:choice.media path:path merge:choice.merge];
+      }];
+    } );
+}
+
+-(void) beginMediaChange:(fuse_host_operation_result)result request:(fuse_open_request)request
+                 incoming:(const char *)filename closing:(BOOL)closing
+{
+  cocoa_invalidate_disk_menus();
+  if( result == FUSE_HOST_OPERATION_OK && filename ) publish_media_recent( @(filename) );
+  if( result != FUSE_HOST_OPERATION_NEEDS_DECISION ) return;
+  pendingMediaPath = filename ? [@(filename) copy] : nil;
+  decisionPending = YES;
+  [self stopEmulationTimer];
+  [self presentRuntimeQuestion:request closing:closing];
+}
+
+-(BOOL) answerMedia:(fuse_media_decision_id)identifier question:(RuntimeMediaQuestion)kind
+             choice:(fuse_media_decision_choice)choice path:(NSString *)path merge:(BOOL)merge
+{
+  if( !decisionPending || !identifier || identifier != pendingMediaID ||
+      kind != pendingMediaQuestion || fuse_exiting || machineFailure ) return NO;
+  fuse_open_request next = { 0 };
+  fuse_host_operation_result result;
+  switch( kind ) {
+  case RuntimeTapeSave:
+    result = fuse_host_answer_tape_eject( identifier, choice, path.fileSystemRepresentation );
+    tapeDirty = YES;
+    break;
+  case RuntimeDiskSave:
+    result = fuse_host_answer_disk_eject( identifier, choice, path.fileSystemRepresentation, &next );
+    break;
+  case RuntimeDiskMerge:
+    result = fuse_host_answer_disk_merge( identifier, merge );
+    break;
+  case RuntimeMicrodriveSave:
+    result = fuse_host_answer_microdrive_eject( identifier, choice, path.fileSystemRepresentation );
+    break;
+  default: return NO;
+  }
+  if( choice == FUSE_MEDIA_DECISION_SAVE && ( result == FUSE_HOST_OPERATION_OK ||
+      result == FUSE_HOST_OPERATION_NEEDS_DECISION ) ) publish_media_recent( path );
+  return [self finishRuntimeAnswer:result next:next];
+}
+
+-(BOOL) finishRuntimeAnswer:(fuse_host_operation_result)result next:(fuse_open_request)next
+{
+  if( result == FUSE_HOST_OPERATION_BUSY || result == FUSE_HOST_OPERATION_INVALID_ARGUMENT ||
+      ( result == FUSE_HOST_OPERATION_STALE && fuse_engine_pending_decision() != FUSE_DECISION_NONE ) )
+    return NO;
+  if( result == FUSE_HOST_OPERATION_NEEDS_DECISION ) {
+    [self presentRuntimeQuestion:next closing:NO];
+    return NO;
+  }
+  if( result == FUSE_HOST_OPERATION_OK ) publish_media_recent( pendingMediaPath );
+  [pendingMediaPath release];
+  pendingMediaPath = nil;
+  pendingMediaID = 0;
+  cocoa_invalidate_disk_menus();
+  return YES;
+}
+
+-(int) tapeOpen:(const char *)filename
+{
+  if( ![self canPerformPausedOperation] ) return FUSE_HOST_OPERATION_BUSY;
+  fuse_open_request request = { .question = FUSE_OPEN_SAVE_TAPE };
+  fuse_host_operation_result result = fuse_host_insert_tape_file( filename, &request.id );
+  [self beginMediaChange:result request:request incoming:filename closing:NO];
+  return result;
 }
 
 -(void) tapeClear
 {
-  ui_tape_close();
-}
-
--(int) tapeClose
-{
-  return ui_tape_close();
+  if( decisionPending || pendingSettings.candidate || machineFailure || fuse_exiting ) return;
+  fuse_open_request request = { .question = FUSE_OPEN_SAVE_TAPE };
+  fuse_host_operation_result result = fuse_host_request_tape_eject( &request.id );
+  [self beginMediaChange:result request:request incoming:NULL closing:YES];
 }
 
 -(void) setTapeBrowserVisible:(BOOL)visible
@@ -1280,43 +1380,55 @@ apply_adapter_edits( NSDictionary *edits )
 
 -(int) checkMediaChanged
 {
-  return menu_check_media_changed();
+  return decisionPending || menu_check_media_changed();
 }
 
 -(void) checkMediaChangedForClose
 {
-  BOOL may_close = !menu_check_media_changed();
+  BOOL may_close = ![self checkMediaChanged];
 
   dispatch_async( dispatch_get_main_queue(), ^{
     [[EmulationSessionController instance] completeCloseCheck:may_close];
   });
 }
 
+-(void) changeDisk:(int)slot filename:(const char *)filename eject:(BOOL)eject
+{
+  if( ![self canPerformPausedOperation] ) return;
+  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( slot );
+  if( !drive ) return;
+  fuse_disk_controller controller = drive->controller_index;
+  fuse_open_request request = { .question = FUSE_OPEN_SAVE_FLOPPY };
+  fuse_host_operation_result result;
+  if( filename ) {
+    result = fuse_host_insert_disk_file( controller, slot, filename, &request );
+  } else {
+    /* New and Eject return only an ID. Copy the outgoing target first. */
+    fuse_disk_drive_info *info = NULL;
+    if( fuse_host_copy_disk_drive_info( controller, slot, &info ) != FUSE_HOST_OPERATION_OK ) return;
+    request.detail.floppy.controller = controller;
+    request.detail.floppy.slot = slot;
+    request.detail.floppy.has_save_target = info->filename != NULL;
+    fuse_disk_drive_info_free( info );
+    result = eject ? fuse_host_eject_disk( controller, slot, &request.id ) :
+                     fuse_host_new_disk( controller, slot, &request.id );
+  }
+  [self beginMediaChange:result request:request incoming:filename closing:eject];
+}
+
 -(void) diskInsertNew:(int)which
 {
-  ui_media_drive_info_t *drive;
-  
-  drive = cocoaui_find_disk_drive( which );
-  if( !drive )
-    return;
-  ui_media_drive_insert( drive, NULL, 0 );
+  [self changeDisk:which filename:NULL eject:NO];
 }
 
 -(void) diskInsert:(const char *)filename inDrive:(int)which
 {
-  ui_media_drive_info_t *drive;
-  
-  drive = cocoaui_find_disk_drive( which );
-  if( !drive )
-    return;
-  ui_media_drive_insert( drive, filename, 0 );
+  if( filename ) [self changeDisk:which filename:filename eject:NO];
 }
 
 -(void) diskEject:(int)which
 {
-  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
-
-  if( drive ) ui_media_drive_eject( drive->controller_index, which );
+  [self changeDisk:which filename:NULL eject:YES];
 }
 
 -(void) diskSave:(int)which saveAs:(bool)saveas
@@ -1590,19 +1702,56 @@ apply_adapter_edits( NSDictionary *edits )
                                  failure:NULL];
 }
 
+-(void) changeMicrodrive:(int)slot filename:(const char *)filename eject:(BOOL)eject
+{
+  if( ![self canPerformPausedOperation] ) return;
+  fuse_microdrive_info *info = NULL;
+  if( fuse_host_copy_microdrive_info( slot, &info ) != FUSE_HOST_OPERATION_OK ) return;
+  BOOL named = info->filename != NULL;
+  fuse_microdrive_info_free( info );
+  fuse_media_decision_id identifier = 0;
+  fuse_host_operation_result result = filename ? fuse_host_insert_microdrive( slot, filename, &identifier ) :
+    eject ? fuse_host_eject_microdrive( slot, &identifier ) : fuse_host_new_microdrive( slot, &identifier );
+  cocoa_invalidate_disk_menus();
+  if( result == FUSE_HOST_OPERATION_OK && filename ) publish_media_recent( @(filename) );
+  if( result != FUSE_HOST_OPERATION_NEEDS_DECISION ) return;
+  pendingMediaPath = filename ? [@(filename) copy] : nil;
+  pendingMediaID = identifier;
+  pendingMediaQuestion = RuntimeMicrodriveSave;
+  decisionPending = YES;
+  [self stopEmulationTimer];
+  BOOL confirm = settings_current.confirm_actions;
+  dispatch_async( dispatch_get_main_queue(), ^{
+    EmulationSessionController *session = [EmulationSessionController instance];
+    if( [session isStopping] ) return;
+    NSString *path = nil;
+    fuse_media_decision_choice choice = FUSE_MEDIA_DECISION_DISCARD;
+    if( confirm ) {
+      [session releaseMouse];
+      NSString *message = [NSString stringWithFormat:@"Save changes to Microdrive %d?", slot + 1];
+      NSString *title = [NSString stringWithFormat:@"Write Microdrive Cartridge %d As", slot + 1];
+      choice = cocoa_choose_media_save( message, eject, title, named ? nil : @[ @"mdr" ], &path );
+    }
+    NSString *target = path ? [NSString stringWithString:path] : nil;
+    [session submitMediaDecision:^BOOL{
+      return [self answerMedia:identifier question:RuntimeMicrodriveSave choice:choice path:target merge:NO];
+    }];
+  });
+}
+
 -(void) if1MdrNew:(int)drive
 {
-  if1_mdr_insert( drive, NULL );
+  [self changeMicrodrive:drive filename:NULL eject:NO];
 }
 
 -(void) if1MdrInsert:(const char *)filename inDrive:(int)drive
 {
-  if1_mdr_insert( drive, filename );
+  if( filename ) [self changeMicrodrive:drive filename:filename eject:NO];
 }
 
 -(void) if1MdrCartEject:(int)drive
 {
-  if1_mdr_eject( drive );
+  [self changeMicrodrive:drive filename:NULL eject:YES];
 }
 
 -(void) if1MdrCartSave:(int)drive saveAs:(bool)saveas
@@ -2198,7 +2347,7 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
 - (BOOL)presentParkedStartup
 {
   /* The main queue never borrows the worker's cursor or file strings. */
-  return cocoa_present_startup_question( parkedStartup->dispatch.request, parkedStartup->prompt,
+  return cocoa_present_media_question( parkedStartup->dispatch.request, parkedStartup->prompt, NO,
     ^( fuse_media_decision_id identifier, fuse_open_question question,
        cocoa_startup_choice choice, NSString *path ) {
       [[EmulationSessionController instance] submitMediaDecision:^BOOL{

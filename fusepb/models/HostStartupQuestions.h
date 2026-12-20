@@ -38,14 +38,13 @@ cocoa_disk_save_types( fuse_disk_controller controller )
 }
 
 static inline fuse_media_decision_choice
-cocoa_choose_startup_save( fuse_open_request request, NSString **path )
+cocoa_choose_media_save( NSString *message, BOOL closing, NSString *title,
+                         NSArray *types, NSString **path )
 {
-  BOOL tape = request.question == FUSE_OPEN_SAVE_TAPE;
-  BOOL floppy = request.question == FUSE_OPEN_SAVE_FLOPPY;
   NSAlert *alert = [NSAlert new];
-  alert.messageText = tape ? @"Save changes to the current tape?" :
-                      floppy ? @"Save changes to the current disk?" : @"Commit changes to the current drive image?";
-  alert.informativeText = @"Unsaved changes will be lost if you replace it.";
+  alert.messageText = message;
+  alert.informativeText = closing ? @"Unsaved changes will be lost if you close it." :
+                                    @"Unsaved changes will be lost if you replace it.";
   [alert addButtonWithTitle:@"Save"];
   [alert addButtonWithTitle:@"Don’t Save"];
   [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
@@ -55,11 +54,9 @@ cocoa_choose_startup_save( fuse_open_request request, NSString **path )
 #endif
   if( answer == NSAlertSecondButtonReturn ) return FUSE_MEDIA_DECISION_DISCARD;
   if( answer != NSAlertFirstButtonReturn ) return FUSE_MEDIA_DECISION_CANCEL;
-  if( tape || ( floppy && !request.detail.floppy.has_save_target ) ) {
-    NSArray *types = tape ? @[ @"tzx", @"tap", @"pzx", @"csw" ] :
-                            cocoa_disk_save_types( request.detail.floppy.controller );
-    *path = [[FuseController singleton] chooseMediaSavePath:tape ? @"Write Tape As" : @"Write Disk As" types:types];
-    if( !*path ) return FUSE_MEDIA_DECISION_CANCEL;
+  if( types ) {
+    *path = [[FuseController singleton] chooseMediaSavePath:title types:types];
+    if( ![*path length] ) return FUSE_MEDIA_DECISION_CANCEL;
   }
   return FUSE_MEDIA_DECISION_SAVE;
 }
@@ -67,8 +64,8 @@ cocoa_choose_startup_save( fuse_open_request request, NSString **path )
 /* Called on the worker. A disabled joystick prompt means None, not a
    cancelled snapshot. Still deliver asynchronously to avoid recursive turns. */
 static inline BOOL
-cocoa_present_startup_question( fuse_open_request request, BOOL prompt,
-                                cocoa_startup_reply reply )
+cocoa_present_media_question( fuse_open_request request, BOOL prompt, BOOL closing,
+                              cocoa_startup_reply reply )
 {
   if( !request.id || !reply ) return NO;
   BOOL confirm = settings_current.confirm_actions;
@@ -103,9 +100,19 @@ cocoa_present_startup_question( fuse_open_request request, BOOL prompt,
 #endif
       }
     } else {
-      choice.media = confirm ? cocoa_choose_startup_save( request, &path ) : FUSE_MEDIA_DECISION_DISCARD;
+      BOOL tape = request.question == FUSE_OPEN_SAVE_TAPE;
+      BOOL floppy = request.question == FUSE_OPEN_SAVE_FLOPPY;
+      NSString *message = tape ? @"Save changes to the current tape?" :
+        floppy ? @"Save changes to the current disk?" : @"Commit changes to the current drive image?";
+      NSArray *types = tape ? @[ @"tzx", @"tap", @"pzx", @"csw" ] : nil;
+      if( floppy && !request.detail.floppy.has_save_target )
+        types = cocoa_disk_save_types( request.detail.floppy.controller );
+      if( confirm ) [[EmulationSessionController instance] releaseMouse];
+      choice.media = confirm ? cocoa_choose_media_save( message, closing,
+        tape ? @"Write Tape As" : @"Write Disk As", types, &path ) : FUSE_MEDIA_DECISION_DISCARD;
     }
-    reply( request.id, request.question, choice, path );
+    if( ![[EmulationSessionController instance] isStopping] )
+      reply( request.id, request.question, choice, path ? [NSString stringWithString:path] : nil );
   });
   return YES;
 }

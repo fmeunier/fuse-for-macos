@@ -137,7 +137,6 @@ void emulation_session_perform_on_main_thread( id target, SEL selector,
 -(void) didaktik80Snap;
 -(void) multifaceRedButton;
 
--(int) tapeClose;
 -(bycopy NSString *) chooseDiskPath:(bycopy NSString *)title types:(bycopy NSArray *)types;
 -(void) diskSaved:(bycopy NSString *)path;
 -(int) rzxStartPlayback:(const char *)filename;

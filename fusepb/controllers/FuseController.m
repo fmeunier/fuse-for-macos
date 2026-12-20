@@ -484,7 +484,10 @@ error:
 
 - (IBAction)mdr_insert_new:(id)sender
 {
-  [[EmulationSessionController instance] if1MdrNew:get_microdrive_no( [sender tag] )];
+  EmulationSessionController *session = [EmulationSessionController instance];
+  [session pause];
+  [session if1MdrNew:get_microdrive_no( [sender tag] )];
+  [session unpause];
 }
 
 - (IBAction)mdr_insert:(id)sender
@@ -498,8 +501,6 @@ error:
 
   [[EmulationSessionController instance] if1MdrInsert:filename
                                      inDrive:get_microdrive_no( [sender tag] )];
-
-  [self addRecentSnapshot:filename];
 
   free( filename );
 
@@ -889,8 +890,7 @@ save_as_exit:
 
   if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
 
-  if( ![[EmulationSessionController instance] tapeOpen:filename] )
-    [self addRecentSnapshot:filename];
+  [[EmulationSessionController instance] tapeOpen:filename];
 
   free( filename );
 
@@ -1592,7 +1592,6 @@ save_as_exit:
   if( !filename ) { [[EmulationSessionController instance] unpause]; return; }
 
   if( [info isEqual:[session diskSnapshot:drive]] ) {
-    [self addRecentSnapshot:filename];
     [session diskInsert:filename inDrive:drive];
   }
 

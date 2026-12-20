@@ -35,6 +35,10 @@
 
 @class EmulationSessionController;
 
+typedef NS_ENUM( NSUInteger, RuntimeMediaQuestion ) {
+  RuntimeTapeSave, RuntimeDiskSave, RuntimeDiskMerge, RuntimeMicrodriveSave
+};
+
 BOOL cocoa_capture_machine_error( const char *message );
 
 @interface Emulator : NSObject
@@ -43,6 +47,9 @@ BOOL cocoa_capture_machine_error( const char *message );
   BOOL hostPauseOwned;
   BOOL releasePending;
   BOOL decisionPending;
+  uint64_t pendingMediaID;
+  RuntimeMediaQuestion pendingMediaQuestion;
+  NSString *pendingMediaPath;
   struct cocoa_parked_startup *parkedStartup;
   struct settings_info *launchSettings;
   BOOL audioWaiting;
@@ -99,7 +106,6 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) tapeToggleRecord;
 -(void) tapeRewind;
 -(void) tapeClear;
--(int) tapeClose;
 -(void) setTapeBrowserVisible:(BOOL)visible;
 -(BOOL) selectTapeBlock:(int)row generation:(unsigned long)generation;
 -(bycopy NSDictionary *) tapeSnapshot;

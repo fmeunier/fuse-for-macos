@@ -143,14 +143,43 @@ static unsigned panel_count, mapping_count;
 }
 @end
 
-static unsigned save_questions, merge_questions;
+static unsigned save_questions, merge_questions, close_panels;
+static NSArray *previousRecents;
+static void check_runtime_change( Emulator *worker, const char *mode );
+
+@interface Emulator (RuntimeMediaProbe)
+- (BOOL)answerMedia:(fuse_media_decision_id)identifier question:(RuntimeMediaQuestion)kind
+             choice:(fuse_media_decision_choice)choice path:(NSString *)path merge:(BOOL)merge;
+@end
 
 static NSModalResponse
 answer_media( NSAlert *alert, SEL selector )
 {
   const char *mode = getenv( "FUSE_ROM_PROBE" );
   assert( [NSThread isMainThread] && strcmp( mode, "sides-quiet" ) );
-  if( !strncmp( mode, "dirty-", 6 ) ) {
+  if( !strncmp( mode, "swap-", 5 ) ) {
+    if( [alert.messageText containsString:@"merge both sides"] ) {
+      assert( save_questions == 1 && !merge_questions++ );
+      return strstr( mode, "-only" ) ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn;
+    }
+    NSString *subject = strstr( mode, "-mdr-" ) ? @"Microdrive 2" :
+      strstr( mode, "-disk-" ) ? @"current disk" : @"current tape";
+    assert( [alert.messageText containsString:subject] && !save_questions++ );
+    if( strstr( mode, "-cancel" ) ) return NSAlertThirdButtonReturn;
+    if( strstr( mode, "-only" ) || strstr( mode, "-new" ) || strstr( mode, "-eject" ) )
+      return NSAlertSecondButtonReturn;
+    return NSAlertFirstButtonReturn;
+  }
+  if( !strncmp( mode, "close-tape-", 11 ) ) {
+    assert( [alert.informativeText containsString:@"close it"] );
+    if( strstr( mode, "-quit" ) ) {
+      [[EmulationSessionController instance] stop];
+      return NSAlertThirdButtonReturn;
+    }
+    /* A second menu action must not open a second question. */
+    [[EmulationSessionController instance] tapeClear];
+  }
+  if( !strncmp( mode, "dirty-", 6 ) || !strncmp( mode, "close-tape-", 11 ) ) {
     NSString *subject = strstr( mode, "-tape-" ) ? @"current tape" : @"current drive image";
     assert( [alert.messageText containsString:subject] && !save_questions++ );
     if( strstr( mode, "-cancel" ) ) return NSAlertThirdButtonReturn;
@@ -196,14 +225,21 @@ answer_mapping( NSAlert *alert, SEL selector )
     int result = probe_host_rom_init( ac, av );
     assert( !result );
   } ) );
-  if( !strncmp( mode, "sides-", 6 ) || !strncmp( mode, "dirty-", 6 ) ) {
+  if( !strncmp( mode, "swap-", 5 ) || !strncmp( mode, "sides-", 6 ) ||
+      !strncmp( mode, "dirty-", 6 ) || !strncmp( mode, "close-tape-", 11 ) ) {
     method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ), (IMP)answer_media );
     method_setImplementation( class_getInstanceMethod( FuseController.class, @selector(chooseMediaSavePath:types:) ),
       imp_implementationWithBlock( ^NSString *(id receiver, NSString *title, NSArray *types) {
         assert( [NSThread isMainThread] && !strstr( mode, "-zxcf-" ) );
-        if( strstr( mode, "-tape-" ) ) assert( [types containsObject:@"tap"] );
+        if( strstr( mode, "-mdr-" ) ) assert( [types isEqual:@[ @"mdr" ]] );
+        else if( strstr( mode, "-tape-" ) ) assert( [types containsObject:@"tap"] );
         else assert( [types isEqual:@[ @"dsk" ]] );
-        return !strcmp( mode, "sides-cancel" ) ? nil : @(getenv( "FUSE_TEST_SAVE" ));
+        if( !strncmp( mode, "swap-", 5 ) ) {
+          assert( !close_panels++ && strcmp( mode, "swap-disk-save" ) );
+          if( strstr( mode, "-panel" ) ) return nil;
+        }
+        if( !strncmp( mode, "close-tape-", 11 ) ) assert( !close_panels++ );
+        return !strcmp( mode, "sides-cancel" ) || !strcmp( mode, "close-tape-panel" ) ? nil : @(getenv( "FUSE_TEST_SAVE" ));
       } ) );
   }
   if( !strncmp( mode, "replay-panel", 12 ) ) {
@@ -223,6 +259,20 @@ answer_mapping( NSAlert *alert, SEL selector )
                     !strcmp( mode, "optional" );
       assert( startup_errors == ( failed ? 1 : 0 ) );
       if( !strcmp( mode, "diagnostics" ) ) assert( runtime_error );
+      if( !strncmp( mode, "swap-", 5 ) ) {
+        NSArray *recent = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"] ?: @[];
+        if( !strstr( mode, "-eject" ) && ( strstr( mode, "-save" ) || strstr( mode, "-only" ) ||
+            strstr( mode, "-discard" ) || strstr( mode, "-quiet" ) ) )
+          assert( [recent.firstObject isEqual:@(getenv( "FUSE_TEST_INCOMING" ))] );
+        else assert( [recent isEqual:previousRecents] );
+      }
+      if( !strncmp( mode, "close-tape-", 11 ) ) {
+        NSArray *recent = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"];
+        if( !strcmp( mode, "close-tape-save" ) ) assert( [recent.firstObject isEqual:@(getenv( "FUSE_TEST_SAVE" ))] );
+        else assert( [( recent ?: @[] ) isEqual:previousRecents] );
+        if( !strcmp( mode, "close-tape-quit" ) )
+          fprintf( stderr, "host-rom-engine: %s passed (shutdown while parked)\n", mode );
+      }
       if( !strcmp( mode, "runtime-failure" ) || !strcmp( mode, "reset-failure" ) ) assert( terminal_alerts == 1 );
       if( !strcmp( mode, "replay-panel-quit" ) ) {
         assert( panel_count == 1 && !mapping_count );
@@ -315,6 +365,81 @@ prepare_dirty_media( BOOL tape_input )
   writeport_internal( 0x07b4, 0x30 );
   for( int i = 0; i < 512; i++ ) writeport_internal( 0x00b4, 0x5a );
   assert( zxcf_has_dirty_media() );
+}
+
+static void
+check_runtime_change( Emulator *worker, const char *mode )
+{
+  BOOL tape = !!strstr( mode, "-tape-" ), disk = !!strstr( mode, "-disk-" );
+  BOOL fresh = !!strstr( mode, "-new" ), eject = !!strstr( mode, "-eject" );
+  BOOL kept = strstr( mode, "-cancel" ) || strstr( mode, "-panel" ) || strstr( mode, "-failure" );
+  const char *incoming = getenv( "FUSE_TEST_INCOMING" );
+  dispatch_sync( dispatch_get_main_queue(), ^{
+    previousRecents = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"] ?: @[];
+  } );
+  Method method = class_getInstanceMethod( Emulator.class, @selector(resolveMediaDecision:) );
+  void (*resolve)(id, SEL, BOOL (^)(void)) = (void *)method_getImplementation( method );
+  method_setImplementation( method, imp_implementationWithBlock( ^(Emulator *owner, BOOL (^reply)(void)) {
+    assert( !NSThread.isMainThread );
+    uint64_t oldID = [[owner valueForKey:@"pendingMediaID"] unsignedLongLongValue];
+    assert( oldID && ![owner runWorkerFrame:YES budget:0] );
+    resolve( owner, @selector(resolveMediaDecision:), reply );
+    if( [[owner valueForKey:@"decisionPending"] boolValue] ) {
+      uint64_t next = [[owner valueForKey:@"pendingMediaID"] unsignedLongLongValue];
+      assert( disk && next && next != oldID && ![owner runWorkerFrame:YES budget:0] );
+      assert( ![owner answerMedia:oldID question:RuntimeDiskSave choice:FUSE_MEDIA_DECISION_DISCARD path:nil merge:NO] );
+      assert( ![owner answerMedia:next question:RuntimeDiskSave choice:FUSE_MEDIA_DECISION_DISCARD path:nil merge:NO] );
+      return;
+    }
+    assert( save_questions == !strstr( mode, "-quiet" ) && merge_questions == ( disk && !fresh && !eject && !kept ) );
+    assert( ![owner valueForKey:@"pendingMediaPath"] );
+    if( tape ) {
+      assert( [[owner tapeSnapshot][@"rows"] count] == ( kept ? 2 : 1 ) && !!tape_modified == kept );
+    } else if( disk ) {
+      const disk_drive_info_t *drive = disk_drive_find( FUSE_DISK_CONTROLLER_PLUS3, 0 );
+      assert( !!drive->fdd->loaded == !eject );
+      if( kept ) assert( drive->fdd->disk.dirty && !drive->fdd->disk.filename );
+      else if( fresh ) assert( !drive->fdd->disk.filename );
+      else if( !eject ) assert( drive->fdd->disk.sides == ( strstr( mode, "-only" ) ? 1 : 2 ) );
+    } else {
+      fuse_microdrive_info *info = NULL;
+      assert( fuse_host_copy_microdrive_info( 0, &info ) == FUSE_HOST_OPERATION_OK && !info->inserted );
+      fuse_microdrive_info_free( info );
+      assert( fuse_host_copy_microdrive_info( 1, &info ) == FUSE_HOST_OPERATION_OK );
+      assert( !!info->inserted == !eject );
+      if( kept ) assert( info->modified && info->write_protected && !info->filename );
+      else if( !fresh && !eject ) assert( info->filename && !strcmp( info->filename, incoming ) );
+      fuse_microdrive_info_free( info );
+    }
+    assert( [owner runWorkerFrame:YES budget:0] );
+    fprintf( stderr, "host-rom-engine: %s passed (runtime media)\n", mode );
+    [owner stop];
+  } ) );
+  if( disk ) assert( fuse_host_select_machine( "plus3" ) == FUSE_HOST_OPERATION_OK );
+  [worker pause];
+  if( tape ) {
+    prepare_dirty_media( YES );
+    assert( [worker tapeOpen:incoming] == FUSE_HOST_OPERATION_NEEDS_DECISION );
+  } else if( disk ) {
+    if( !strcmp( mode, "swap-disk-save" ) ) {
+      fuse_open_request request;
+      const char *target = getenv( "FUSE_TEST_SAVE" );
+      assert( fuse_host_insert_disk_file( FUSE_DISK_CONTROLLER_PLUS3, 0, target, &request ) == FUSE_HOST_OPERATION_OK );
+      assert( !unlink( target ) );
+    } else [worker diskInsertNew:0];
+    disk_drive_find( FUSE_DISK_CONTROLLER_PLUS3, 0 )->fdd->disk.dirty = 1;
+    if( fresh ) [worker diskInsertNew:0];
+    else if( eject ) [worker diskEject:0];
+    else [worker diskInsert:incoming inDrive:0];
+  } else {
+    [worker if1MdrNew:1];
+    [worker if1MdrWriteProtect:1 inDrive:1];
+    if( fresh ) [worker if1MdrNew:1];
+    else if( eject ) [worker if1MdrCartEject:1];
+    else [worker if1MdrInsert:incoming inDrive:1];
+  }
+  assert( [[worker valueForKey:@"decisionPending"] boolValue] );
+  [worker unpause];
 }
 
 static void
@@ -1141,9 +1266,13 @@ probe_host_rom_init( int argc, char **argv )
   BOOL sides = !strncmp( mode, "sides-", 6 );
   assert( !native.sound && native.autosave_settings == autosave );
   BOOL replacement = !strncmp( mode, "dirty-", 6 );
-  assert( !!native.confirm_actions == ( replacement || ( sides && strcmp( mode, "sides-quiet" ) ) ) );
+  BOOL closing = !strncmp( mode, "close-tape-", 11 );
+  BOOL swapping = !strncmp( mode, "swap-", 5 );
+  assert( !!native.confirm_actions == ( ( swapping && !strstr( mode, "-quiet" ) ) || replacement ||
+                                        ( closing && strcmp( mode, "close-tape-quiet" ) ) ||
+                                        ( sides && strcmp( mode, "sides-quiet" ) ) ) );
   assert( native.emulation_speed == 117 );
-  BOOL mdr = !strcmp( mode, "mdr" ) || !strcmp( mode, "mdr-full" );
+  BOOL mdr = !strcmp( mode, "mdr" ) || !strcmp( mode, "mdr-full" ) || !strncmp( mode, "swap-mdr-", 9 );
   BOOL endpoints = !strncmp( mode, "endpoints", 9 );
   native.interface1 = optional || guarded || mdr || endpoints;
   BOOL fixture = !strcmp( mode, "snapshot-fixture" ) || !strcmp( mode, "external-fixture" );
@@ -1315,6 +1444,60 @@ probe_host_rom_init( int argc, char **argv )
       assert( fuse_host_start_rzx_recording( getenv( "FUSE_TEST_REPLAY" ), embedded ) == FUSE_HOST_OPERATION_OK );
       for( int i = 0; i < 5; i++ ) assert( fuse_run_frame() == FUSE_RUN_COMPLETED );
       assert( fuse_host_stop_rzx() == FUSE_HOST_OPERATION_OK );
+    }
+    if( swapping ) {
+      cocoa_discard_startup_actions( &actions );
+      settings_free( &native );
+      check_runtime_change( [Emulator instance], mode );
+      return 0;
+    }
+    if( closing ) {
+      Emulator *worker = [Emulator instance];
+      prepare_dirty_media( YES );
+      BOOL clean = !!strstr( mode, "-clean" );
+      if( clean ) tape_modified = 0;
+      cocoa_discard_startup_actions( &actions );
+      settings_free( &native );
+      dispatch_async( dispatch_get_main_queue(), ^{
+        EmulationSessionController *session = [EmulationSessionController instance];
+        BOOL nested = !!strstr( mode, "-cancel" );
+        if( nested ) [session pause];
+        previousRecents = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"] ?: @[];
+        [(FuseController *)NSApp.delegate tape_clear:nil];
+        /* The command has returned; the main-queue question is still queued. */
+        assert( !save_questions && !close_panels );
+        __block uint64_t identifier;
+        [session submitMediaDecision:^BOOL{
+          identifier = [[worker valueForKey:@"pendingMediaID"] unsignedLongLongValue];
+          assert( !!identifier == !clean );
+          if( !clean ) {
+            assert( ![worker answerMedia:identifier + 1 question:RuntimeTapeSave choice:FUSE_MEDIA_DECISION_DISCARD path:nil merge:NO] );
+            assert( ![worker answerMedia:identifier question:RuntimeTapeSave choice:FUSE_MEDIA_DECISION_SAVE path:nil merge:NO] );
+            assert( [worker checkMediaChanged] && [worker tapeOpen:"missing.tap"] );
+            assert( tape_modified && ![worker runWorkerFrame:YES budget:0] );
+          }
+          return NO;
+        }];
+        dispatch_async( dispatch_get_main_queue(), ^{
+          if( strstr( mode, "-quit" ) ) return;
+          assert( save_questions == ( !clean && !strstr( mode, "-quiet" ) ) );
+          assert( close_panels == !!( strstr( mode, "-panel" ) || strstr( mode, "-save" ) || strstr( mode, "-failure" ) ) );
+          [session submitMediaDecision:^BOOL{
+            BOOL kept = strstr( mode, "-cancel" ) || strstr( mode, "-panel" ) || strstr( mode, "-failure" );
+            assert( ![[worker valueForKey:@"decisionPending"] boolValue] );
+            assert( ![[worker valueForKey:@"pendingMediaID"] unsignedLongLongValue] );
+            assert( [[worker tapeSnapshot][@"rows"] count] == ( kept ? 2 : 0 ) );
+            assert( !!tape_modified == kept && [[worker valueForKey:@"isPaused"] intValue] == nested );
+            assert( ![worker answerMedia:identifier question:RuntimeTapeSave choice:FUSE_MEDIA_DECISION_DISCARD path:nil merge:NO] );
+            if( nested ) [worker unpause];
+            assert( [worker runWorkerFrame:YES budget:0] );
+            fprintf( stderr, "host-rom-engine: %s passed (runtime close)\n", mode );
+            [worker stop];
+            return NO;
+          }];
+        });
+      });
+      return 0;
     }
     if( sides || replacement || !strncmp( mode, "replay-panel", 12 ) ) {
       if( replacement ) prepare_dirty_media( strstr( mode, "-tape-" ) != NULL );

@@ -41,6 +41,12 @@ def main():
                    'storage-divmmc', 'storage-zxmmc', 'storage-auto', 'storage-inactive',
                    'storage-unavailable', 'endpoints', 'endpoints-missing',
                    'dirty-tape-save', 'dirty-tape-discard', 'dirty-tape-cancel', 'dirty-tape-failure',
+                   'swap-tape-save', 'swap-tape-cancel', 'swap-tape-failure',
+                   'swap-disk-save', 'swap-disk-only', 'swap-disk-panel', 'swap-disk-failure',
+                   'swap-disk-new', 'swap-disk-eject', 'swap-mdr-save', 'swap-mdr-cancel',
+                   'swap-mdr-failure', 'swap-mdr-new', 'swap-mdr-eject',
+                   'close-tape-clean', 'close-tape-quiet', 'close-tape-save', 'close-tape-discard',
+                   'close-tape-cancel', 'close-tape-panel', 'close-tape-failure', 'close-tape-quit',
                    'dirty-zxcf-save', 'dirty-zxcf-discard', 'dirty-zxcf-cancel',
                    'invalid-machine', 'diagnostics', 'runtime-failure', 'reset-failure', 'multiface', 'no-save-breakpoint',
                    'autosave', 'autosave-debugger', 'autosave-breakpoint'):
@@ -86,21 +92,25 @@ def main():
           command.extend(['--playback=' + str(recording), '--record=' + env['FUSE_TEST_RECORDING']])
           if mode.startswith('replay-panel'):
             command.append('--no-joyprompt' if mode.endswith('-quiet') else '--joyprompt')
-        if mode.startswith('dirty-'):
+        if (mode.startswith(('dirty-', 'swap-tape-', 'swap-mdr-')) or
+            ((mode.startswith('close-tape-')) and not mode.endswith('-quiet'))):
           command.remove('--no-confirm-actions')
           command.append('--confirm-actions')
-        if mode.startswith('dirty-tape-'):
+        if mode.startswith(('dirty-tape-', 'close-tape-', 'swap-tape-')):
           outgoing = work / 'previous.tap'
           outgoing.write_bytes(b'\x03\x00\xff\x23\xdc' * 2)
           target = work / 'saved.tap'
           if mode.endswith('-failure'):
             target = work / 'missing' / 'saved.tap'
           env.update(FUSE_TEST_OUTGOING=str(outgoing), FUSE_TEST_SAVE=str(target))
-        if mode in ('startup-actions', 'tape-alone', 'tape-failure') or mode.startswith('dirty-tape-'):
+        if mode in ('startup-actions', 'tape-alone', 'tape-failure') or mode.startswith(('dirty-tape-', 'swap-tape-')):
           tape = work / 'block.tap'
           if mode != 'tape-failure':
             tape.write_bytes(b'\x03\x00\xff\x42\xbd')
-          command.append('--tape=' + str(tape))
+          if mode.startswith('swap-'):
+            env['FUSE_TEST_INCOMING'] = str(tape)
+          else:
+            command.append('--tape=' + str(tape))
           if mode == 'tape-failure':
             command.append('--record=' + env['FUSE_TEST_RECORDING'])
         if mode.startswith('endpoints'):
@@ -159,8 +169,8 @@ def main():
           data[0x8e2:0x8e8] = bytes([1, 0x16, 0, 0xf0, 9, 0x10])
           disk.write_bytes(data)
           command.append('--betadisk=' + str(disk))
-        if mode.startswith(('plus3', 'sides-')):
-          sides = mode.startswith('sides-')
+        if mode.startswith(('plus3', 'sides-', 'swap-disk-')):
+          sides = mode.startswith(('sides-', 'swap-disk-'))
           disk = work / ('test Side A.dsk' if sides else 'one.dsk')
           if sides:
             command.extend(['--disk-try-merge=Always', '--disk-ask-merge'])
@@ -180,9 +190,12 @@ def main():
             disk.write_bytes(data)
             if sides:
               (work / 'test Side B.dsk').write_bytes(data)
-              if mode == 'sides-save':
+              if mode in ('sides-save', 'swap-disk-save'):
                 (work / 'outgoing.dsk').write_bytes(data)
-          command.append('--plus3disk=' + str(disk))
+          if mode.startswith('swap-'):
+            env['FUSE_TEST_INCOMING'] = str(disk)
+          else:
+            command.append('--plus3disk=' + str(disk))
         if mode.startswith('dock'):
           dock = work / 'test.dck'
           if mode != 'dock-missing':
@@ -192,6 +205,13 @@ def main():
           cartridge = work / 'test.rom'
           cartridge.write_bytes(b'\x00' * 16383 + b'\x52')
           command.extend(['--interface2', '--if2cart=' + str(cartridge)])
+        if mode.startswith('swap-mdr-'):
+          override.write_bytes(bytes(8192))
+          command.append('--rominterfacei=' + str(override))
+          incoming = work / 'test.mdr'
+          incoming.write_bytes(bytes(254 * 543 + 1))
+          target = work / ('missing/saved.mdr' if mode.endswith('-failure') else 'saved.mdr')
+          env.update(FUSE_TEST_INCOMING=str(incoming), FUSE_TEST_SAVE=str(target))
         if mode.startswith('mdr'):
           # Synthetic Interface 1 bank for media tests; no firmware execution required.
           override.write_bytes(bytes(8192))
@@ -231,7 +251,18 @@ def main():
           raise RuntimeError(f'{mode}: native host probe did not finish')
         if output.count(f'host-lifecycle: {mode} terminated after delivery') != 1:
           raise RuntimeError(f'{mode}: missing or repeated shutdown delivery')
-        if mode.startswith('dirty-tape-'):
+        if mode == 'close-tape-failure' and 'saved.tap' not in output:
+          raise RuntimeError('Missing failed tape save diagnostic')
+        if mode.startswith(('swap-mdr-', 'swap-disk-')):
+          saved = Path(env['FUSE_TEST_SAVE'])
+          # The disk writer may create a partial target before rejecting
+          # invalid geometry. The native probe checks the dirty disk survived.
+          if mode == 'swap-disk-failure':
+            if 'Invalid disk geometry' not in output:
+              raise RuntimeError('Expected a disk geometry diagnostic')
+          elif saved.exists() != mode.endswith('-save') or (saved.exists() and not saved.stat().st_size):
+            raise RuntimeError(f'{mode}: wrong outgoing save result')
+        if mode.startswith(('dirty-tape-', 'close-tape-', 'swap-tape-')):
           if mode.endswith('-save'):
             if target.read_bytes() != outgoing.read_bytes():
               raise RuntimeError('Saved tape does not match the outgoing blocks')
