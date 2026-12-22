@@ -574,6 +574,8 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
   assert( ![NSThread isMainThread] );
   double hz = 0.5 / [[worker valueForKey:@"timerInterval"] doubleValue];
   if( hz != previous ) {
+    NSTimer *timer = [worker valueForKey:@"timer"];
+    assert( timer.valid && fabs( 0.5 / timer.timeInterval - hz ) < 0.001 );
     fprintf( stderr, "execution: first %.2f Hz turn budget=%lu frames=%u\n",
              hz, budget, spectrum_get_frame_count() - before );
     previous = hz;

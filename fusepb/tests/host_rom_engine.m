@@ -1562,13 +1562,19 @@ check_startup_actions( cocoa_startup_dispatch *dispatch )
   Emulator *worker = [Emulator instance];
   NSDictionary *original = [worker machineSnapshot];
   double interval = [[worker valueForKey:@"timerInterval"] doubleValue];
+  assert( fabs( 0.5 / interval - [original[@"processorSpeed"] doubleValue] /
+                [original[@"tstatesPerFrame"] doubleValue] ) < 0.001 );
+  int pauses = fuse_emulation_paused;
   fuse_host_operation_result result = cocoa_dispatch_startup( dispatch );
   assert( result == FUSE_HOST_OPERATION_NEEDS_DECISION );
   assert( path && actions->cursor == COCOA_START_SNAPSHOT );
   if( actions->argument[COCOA_START_PLUS3] ) {
     fuse_disk_drive_info *info = NULL;
     assert( !strcmp( machine_current->id, "plus3" ) && requests == 5 ); /* Selection only, no autoload reset. */
-    assert( [[worker valueForKey:@"timerInterval"] doubleValue] != interval );
+    double changed = [[worker valueForKey:@"timerInterval"] doubleValue];
+    assert( changed != interval && fuse_emulation_paused == pauses );
+    assert( fabs( 0.5 / changed - (double)machine_current->timings.processor_speed /
+                  machine_current->timings.tstates_per_frame ) < 0.001 );
     assert( fuse_host_copy_disk_drive_info( FUSE_DISK_CONTROLLER_PLUS3, 0, &info ) == FUSE_HOST_OPERATION_OK );
     assert( info->loaded && !strcmp( info->filename, actions->argument[COCOA_START_PLUS3] ) );
     fuse_disk_drive_info_free( info );
@@ -1593,6 +1599,7 @@ check_startup_actions( cocoa_startup_dispatch *dispatch )
     /* The 48K snapshot implicitly replaces the +3 without a Settings edit. */
     assert( [original[@"id"] isEqual:@"48"] && [[worker machineSnapshot] isEqual:original] );
     assert( [[worker valueForKey:@"timerInterval"] doubleValue] == interval );
+    assert( fuse_emulation_paused == pauses );
     fprintf( stderr, "host-video: snapshot restored 48K timing after +3 selection\n" );
   }
   if( actions->argument[COCOA_START_TAPE] ) check_tape( 1, 0 );

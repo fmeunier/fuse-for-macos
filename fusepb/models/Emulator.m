@@ -832,12 +832,17 @@ publish_machine_catalogue( void )
 
 -(void) setEmulationHz:(float)hz
 {
-  [self pause];
-  /* Update emulation at double the emulated machines' frame rate for smoother
-     animation */
-  hz = hz * 2.0f;
-  timerInterval = 1.0f / hz;
-  [self unpause];
+  /* Two silent-mode ticks per frame. Reset runs inside Fuse, so change
+     only the worker timer, never the host pause count. A parked worker
+     will pick up the new interval when it resumes. */
+  float interval = 0.5f / hz;
+  if( interval == timerInterval ) return;
+  timerInterval = interval;
+  if( timer ) {
+    [self stopEmulationTimer];
+    time = CFAbsoluteTimeGetCurrent();
+    [self startEmulationTimer];
+  }
 }
 
 -(void) openFile:(const char *)filename

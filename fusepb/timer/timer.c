@@ -25,8 +25,11 @@
 
 #include <config.h>
 
+#include "FuseMenus.h"
 #include "event.h"
 #include "infrastructure/startup_manager.h"
+#include "machine.h"
+#include "module.h"
 #include "phantom_typist.h"
 #include "settings.h"
 #include "sound.h"
@@ -102,6 +105,17 @@ timer_estimate_reset( void )
   return 0;
 }
 
+/* Fuse 1.10.2 installs the machine timings before resetting modules, even
+   when a snapshot or startup medium selects the machine implicitly. */
+static void
+timer_machine_reset( int hard_reset GCC_UNUSED )
+{
+  SetEmulationHz( (float)machine_current->timings.processor_speed /
+                  machine_current->timings.tstates_per_frame );
+}
+
+static module_info_t timer_module = { .reset = timer_machine_reset };
+
 static int
 timer_init( void *context )
 {
@@ -112,6 +126,7 @@ timer_init( void *context )
   timer_event = event_register( NULL, "Timer" );
 
   event_add( 0, timer_event );
+  module_register( &timer_module );
 
   return timer_estimate_reset();
 }
