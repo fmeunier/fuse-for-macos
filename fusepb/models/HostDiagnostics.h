@@ -5,6 +5,11 @@
 
 #import <Foundation/Foundation.h>
 #include "fuse-host.h"
+#include "fuse-host-settings.h"
+
+fuse_init_result cocoa_prepare_with_inbox( const settings_info *host,
+  const fuse_host_resources *resources, NSMutableArray *inbox );
+void cocoa_detach_diagnostics( void );
 
 static inline void
 cocoa_copy_host_diagnostic( void *context, fuse_diagnostic_level level,

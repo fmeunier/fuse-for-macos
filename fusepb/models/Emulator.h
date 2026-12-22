@@ -60,6 +60,7 @@ BOOL cocoa_capture_machine_error( const char *message );
   struct settings_info *launchSettings;
   BOOL audioWaiting;
   NSString *machineFailure;
+  NSDictionary *publishedMediaMenus;
   RecordingState publishedRecordingState;
   NSUInteger publishedMachineControls;
   NSMutableArray *hostDiagnostics;

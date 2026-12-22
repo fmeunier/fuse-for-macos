@@ -197,7 +197,7 @@ typedef NS_OPTIONS( NSUInteger, MachineControls ) {
 - (void)updateCartridgeMenus:(NSDictionary *)media;
 - (void)updateRecordingMenus:(RecordingState)state;
 - (void)updateMachineControls:(MachineControls)controls;
-- (void)ui_menu_activate_tape_record:(NSNumber*)active;
+- (void)updateTapeRecording:(BOOL)recording;
 
 - (void)openFile:(const char *)filename;
 - (void)openRecent:(id)sender;

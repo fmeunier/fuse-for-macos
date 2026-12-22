@@ -47,6 +47,7 @@
 #include "if1.h"
 #include "libspectrum.h"
 #include "settings.h"
+#include "settings_cocoa.h"
 #include "tape.h"
 #include "timer.h"
 #include "ui.h"
@@ -1214,11 +1215,11 @@ save_as_exit:
   recordingState = state;
 }
 
-- (void)ui_menu_activate_tape_record:(NSNumber*)active
+- (void)updateTapeRecording:(BOOL)recording
 {
-  playTape = ![active boolValue];
-  [tapeRecord setTitle:[active boolValue] == NO ? @"Record" :
-                                                  @"Stop Recording"];
+  if( [[EmulationSessionController instance] isStopping] ) return;
+  playTape = !recording;
+  tapeRecord.title = recording ? @"Stop Recording" : @"Record";
 }
 
 - (void)updateMachineControls:(MachineControls)controls
@@ -1904,114 +1905,32 @@ ui_get_open_filename( const char *title )
   return cocoaui_openpanel_get_filename( @"Load Snapshot", snapFileTypes );
 }
 
-/* Function to (de)activate specific menu items */
+/* Native saves already have a format-specific destination or a pending
+   worker decision. Never authorize a write from a legacy callback stack. */
+char *
+ui_get_save_filename( const char *title )
+{
+  return NULL;
+}
+
+/* Fuse may emit several notifications with opposite flags during one
+   operation. Observe the final state on the worker, not the menu paths. */
+int
+ui_menu_item_set_active( const char *path, int active )
+{
+  cocoa_invalidate_media_menus();
+  return 0;
+}
+
+#if COCOA_PINNED_SETTINGS
+/* The pinned core omits the upstream menu path dispatcher. */
 int
 ui_menu_activate( ui_menu_item item, int active )
 {
-  BOOL value = active ? YES : NO;
-  NSNumber* activeBool = @(value);
-  SEL method = nil;
-
-  switch( item ) {
-    
-  case UI_MENU_ITEM_MEDIA_CARTRIDGE:
-  case UI_MENU_ITEM_MEDIA_CARTRIDGE_DOCK:
-  case UI_MENU_ITEM_MEDIA_CARTRIDGE_DOCK_EJECT:
-  case UI_MENU_ITEM_MEDIA_CARTRIDGE_IF2:
-  case UI_MENU_ITEM_MEDIA_CARTRIDGE_IF2_EJECT:
-    cocoa_invalidate_disk_menus();
-    return 0;
-
-  case UI_MENU_ITEM_MEDIA_DISK ... UI_MENU_ITEM_MEDIA_DISK_OPUS_2_WP_SET:
-    /* The core may still be inside a host operation. Never query it here. */
-    cocoa_invalidate_disk_menus();
-    return 0;
-
-  case UI_MENU_ITEM_RECORDING:
-  case UI_MENU_ITEM_FILE_MOVIE_RECORDING:
-  case UI_MENU_ITEM_FILE_MOVIE_PAUSE:
-  case UI_MENU_ITEM_RECORDING_ROLLBACK:
-    /* Observe the complete state after the operation, not intermediate edges. */
-    return 0;
-
-  case UI_MENU_ITEM_AY_LOGGING:
-  case UI_MENU_ITEM_MACHINE_PROFILER:
-    /* The worker returns authoritative state after the command. A queued
-       callback could overwrite a more recent Start or Stop reply. */
-    break;
-
-  case UI_MENU_ITEM_MEDIA_IDE:
-  case UI_MENU_ITEM_MEDIA_IDE_SIMPLE8BIT:
-  case UI_MENU_ITEM_MEDIA_IDE_SIMPLE8BIT_MASTER_EJECT:
-  case UI_MENU_ITEM_MEDIA_IDE_SIMPLE8BIT_SLAVE_EJECT:
-  case UI_MENU_ITEM_MEDIA_IDE_ZXATASP:
-  case UI_MENU_ITEM_MEDIA_IDE_ZXATASP_MASTER_EJECT:
-  case UI_MENU_ITEM_MEDIA_IDE_ZXATASP_SLAVE_EJECT:
-  case UI_MENU_ITEM_MEDIA_IDE_ZXCF:
-  case UI_MENU_ITEM_MEDIA_IDE_ZXCF_EJECT:
-  case UI_MENU_ITEM_MEDIA_IDE_DIVMMC:
-  case UI_MENU_ITEM_MEDIA_IDE_DIVMMC_EJECT:
-  case UI_MENU_ITEM_MEDIA_IDE_ZXMMC:
-  case UI_MENU_ITEM_MEDIA_IDE_ZXMMC_EJECT:
-  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE:
-  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE_MASTER_EJECT:
-  case UI_MENU_ITEM_MEDIA_IDE_DIVIDE_SLAVE_EJECT:
-    cocoa_invalidate_disk_menus();
-    return 0;
-
-  case UI_MENU_ITEM_MEDIA_IF1:
-  case UI_MENU_ITEM_MEDIA_IF1_M1_EJECT:
-  case UI_MENU_ITEM_MEDIA_IF1_M1_WP_SET:
-  case UI_MENU_ITEM_MEDIA_IF1_M2_EJECT:
-  case UI_MENU_ITEM_MEDIA_IF1_M2_WP_SET:
-  case UI_MENU_ITEM_MEDIA_IF1_M3_EJECT:
-  case UI_MENU_ITEM_MEDIA_IF1_M3_WP_SET:
-  case UI_MENU_ITEM_MEDIA_IF1_M4_EJECT:
-  case UI_MENU_ITEM_MEDIA_IF1_M4_WP_SET:
-  case UI_MENU_ITEM_MEDIA_IF1_M5_EJECT:
-  case UI_MENU_ITEM_MEDIA_IF1_M5_WP_SET:
-  case UI_MENU_ITEM_MEDIA_IF1_M6_EJECT:
-  case UI_MENU_ITEM_MEDIA_IF1_M6_WP_SET:
-  case UI_MENU_ITEM_MEDIA_IF1_M7_EJECT:
-  case UI_MENU_ITEM_MEDIA_IF1_M7_WP_SET:
-  case UI_MENU_ITEM_MEDIA_IF1_M8_EJECT:
-  case UI_MENU_ITEM_MEDIA_IF1_M8_WP_SET:
-    cocoa_invalidate_disk_menus();
-    return 0;
-
-  case UI_MENU_ITEM_MEDIA_IF1_RS232_UNPLUG_R:
-  case UI_MENU_ITEM_MEDIA_IF1_RS232_UNPLUG_T:
-  case UI_MENU_ITEM_MEDIA_IF1_SNET_UNPLUG:
-    break;
-
-
-
-    
-  case UI_MENU_ITEM_TAPE_RECORDING:
-    method = @selector(ui_menu_activate_tape_record:);
-    break;
-    
-  case UI_MENU_ITEM_FILE_SVG_CAPTURE:
-    break;
-
-  case UI_MENU_ITEM_MACHINE_DIDAKTIK80_SNAP:
-  case UI_MENU_ITEM_MACHINE_MULTIFACE:
-    /* The worker checks actual button availability between turns. */
-    return 0;
-      
-  default:
-    ui_error( UI_ERROR_ERROR, "Attempt to activate unknown menu item %d",
-              item );
-    return 1;
-
-  }
-
-  if( method )
-    emulation_session_perform_on_main_thread(
-      [FuseController singleton], method, activeBool, NO );
-
+  cocoa_invalidate_media_menus();
   return 0;
 }
+#endif
 
 int
 cocoaui_confirm( const char *message )

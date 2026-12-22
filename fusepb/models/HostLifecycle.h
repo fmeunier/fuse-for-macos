@@ -22,8 +22,7 @@ cocoa_prepare_host( const settings_info *host, const fuse_host_resources *resour
                     NSMutableArray *inbox )
 {
   ui_mouse_present = 1;
-  fuse_init_result result = cocoa_prepare_settings_with_diagnostics(
-    host, resources, cocoa_copy_host_diagnostic, (__bridge void *)inbox );
+  fuse_init_result result = cocoa_prepare_with_inbox( host, resources, inbox );
   if( result != FUSE_INIT_READY ) {
     ui_mouse_present = 0;
     /* Keep a last-resort message for silent preparation failures only. */
@@ -62,6 +61,7 @@ cocoa_shutdown_host( NSMutableArray *inbox, NSDictionary *values,
                      void (^receive)( NSArray * ) )
 {
   fuse_shutdown();
+  cocoa_detach_diagnostics();
   ui_mouse_present = 0;
   if( values ) {
     dispatch_async( dispatch_get_main_queue(), ^{

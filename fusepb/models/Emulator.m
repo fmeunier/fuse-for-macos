@@ -271,12 +271,12 @@ discard_settings_question( void )
 
 /* Menu callbacks can arrive inside a core operation. Coalesce them until
    the worker is back at its outer run loop, including while paused. */
-static atomic_bool diskMenusDirty = true;
+static atomic_bool mediaMenusDirty = true;
 
 void
-cocoa_invalidate_disk_menus( void )
+cocoa_invalidate_media_menus( void )
 {
-  atomic_store( &diskMenusDirty, true );
+  atomic_store( &mediaMenusDirty, true );
 }
 
 /* The native A/B menus address the first available controller, even when
@@ -349,7 +349,7 @@ copy_native_drive( int slot, fuse_disk_drive_info **info )
     return NO;
   periph_type controller = [target[@"controller"] intValue];
   libspectrum_ide_unit unit = [target[@"slot"] boolValue] ? LIBSPECTRUM_IDE_SLAVE : LIBSPECTRUM_IDE_MASTER;
-  cocoa_invalidate_disk_menus();
+  cocoa_invalidate_media_menus();
   if( !path && !eject ) return fuse_host_commit_mass_storage( controller, unit ) == FUSE_HOST_OPERATION_OK;
   if( eject && path ) return NO;
   const char *file = path.fileSystemRepresentation;
@@ -391,21 +391,46 @@ copy_native_drive( int slot, fuse_disk_drive_info **info )
   return media;
 }
 
--(void) publishDiskMenusIfNeeded
+-(void) publishMediaMenusIfNeeded
 {
-  if( !atomic_exchange( &diskMenusDirty, false ) ) return;
+  if( !atomic_exchange( &mediaMenusDirty, false ) ) return;
   NSDictionary *a = [self diskSnapshot:0], *b = [self diskSnapshot:1];
   NSArray *targets = [self storageTargets];
   NSDictionary *media = [self cartridgeMenus];
   if( !a || !b || !targets || !media ) {
-    cocoa_invalidate_disk_menus();
+    cocoa_invalidate_media_menus();
     return;
   }
+
+  /* A tape block description can fail independently of the other media.
+     Keep the previous recording state in that case, and retry busy reads. */
+  fuse_tape_info *info = NULL;
+  fuse_host_operation_result result = fuse_host_copy_tape_info( &info );
+  NSNumber *recording = publishedMediaMenus[@"recording"];
+  if( result == FUSE_HOST_OPERATION_OK ) {
+    recording = @(info->recording != 0);
+    fuse_tape_info_free( info );
+  } else if( result == FUSE_HOST_OPERATION_BUSY ) {
+    cocoa_invalidate_media_menus();
+  }
+
   NSArray *drives = @[ a, b ];
+  BOOL disksChanged = ![drives isEqual:publishedMediaMenus[@"drives"]];
+  BOOL storageChanged = ![targets isEqual:publishedMediaMenus[@"storage"]];
+  BOOL cartridgesChanged = ![media isEqual:publishedMediaMenus[@"cartridges"]];
+  BOOL tapeChanged = recording && ![recording isEqual:publishedMediaMenus[@"recording"]];
+  if( !disksChanged && !storageChanged && !cartridgesChanged && !tapeChanged ) return;
+
+  NSDictionary *snapshot = @{ @"drives": drives, @"storage": targets,
+                              @"cartridges": media, @"recording": recording ?: @NO };
+  [publishedMediaMenus release];
+  publishedMediaMenus = [snapshot retain];
   dispatch_async( dispatch_get_main_queue(), ^{
-    [[FuseController singleton] updateDiskMenus:drives];
-    [[FuseController singleton] updateStorageMenus:targets];
-    [[FuseController singleton] updateCartridgeMenus:media];
+    FuseController *controller = [FuseController singleton];
+    if( disksChanged ) [controller updateDiskMenus:drives];
+    if( storageChanged ) [controller updateStorageMenus:targets];
+    if( cartridgesChanged ) [controller updateCartridgeMenus:media];
+    if( tapeChanged ) [controller updateTapeRecording:recording.boolValue];
   });
 }
 
@@ -599,7 +624,7 @@ publish_machine_catalogue( void )
       }
       if( pendingInput.count ) [self drainInput];
       [self publishMouseEnabledIfNeeded];
-      [self publishDiskMenusIfNeeded];
+      [self publishMediaMenusIfNeeded];
       [self publishTapeIfNeeded];
       [self publishRecordingStateIfNeeded];
       [self publishMachineControlsIfNeeded];
@@ -621,6 +646,8 @@ publish_machine_catalogue( void )
   [quitPreferences release];
   quitPreferences = nil;
   pendingQuitID = 0;
+  [publishedMediaMenus release];
+  publishedMediaMenus = nil;
   [pendingDocuments release];
   pendingDocuments = nil;
   [movieChooser release];
@@ -989,7 +1016,7 @@ publish_media_recent( NSString *path )
 -(void) beginMediaChange:(fuse_host_operation_result)result request:(fuse_open_request)request
                  incoming:(const char *)filename closing:(BOOL)closing
 {
-  cocoa_invalidate_disk_menus();
+  cocoa_invalidate_media_menus();
   if( result == FUSE_HOST_OPERATION_OK && filename ) publish_media_recent( @(filename) );
   if( result != FUSE_HOST_OPERATION_NEEDS_DECISION ) {
     [self finishReplayIfNeeded:result];
@@ -1072,7 +1099,7 @@ publish_media_recent( NSString *path )
   [pendingMediaPath release];
   pendingMediaPath = nil;
   pendingMediaID = 0;
-  cocoa_invalidate_disk_menus();
+  cocoa_invalidate_media_menus();
   return [self finishReplayIfNeeded:result];
 }
 
@@ -1524,7 +1551,7 @@ apply_adapter_edits( NSDictionary *edits )
     exitPreferences = quitPreferences;
   } else {
     [quitPreferences release];
-    cocoa_invalidate_disk_menus();
+    cocoa_invalidate_media_menus();
     tapeDirty = YES;
   }
   quitPreferences = nil;
@@ -1632,7 +1659,7 @@ apply_adapter_edits( NSDictionary *edits )
     fuse_host_set_disk_flipped( info->controller, which, flip );
     fuse_disk_drive_info_free( info );
   }
-  cocoa_invalidate_disk_menus();
+  cocoa_invalidate_media_menus();
 }
 
 -(void) diskWriteProtect:(int)which protect:(int)write
@@ -1642,7 +1669,7 @@ apply_adapter_edits( NSDictionary *edits )
     fuse_host_set_disk_write_protected( info->controller, which, write );
     fuse_disk_drive_info_free( info );
   }
-  cocoa_invalidate_disk_menus();
+  cocoa_invalidate_media_menus();
 }
 
 -(int) snapshotWrite:(const char *)filename
@@ -1982,7 +2009,7 @@ apply_adapter_edits( NSDictionary *edits )
   fuse_media_decision_id identifier = 0;
   fuse_host_operation_result result = filename ? fuse_host_insert_microdrive( slot, filename, &identifier ) :
     eject ? fuse_host_eject_microdrive( slot, &identifier ) : fuse_host_new_microdrive( slot, &identifier );
-  cocoa_invalidate_disk_menus();
+  cocoa_invalidate_media_menus();
   if( result == FUSE_HOST_OPERATION_OK && filename ) publish_media_recent( @(filename) );
   if( result != FUSE_HOST_OPERATION_NEEDS_DECISION ) return;
   pendingMediaPath = filename ? [@(filename) copy] : nil;

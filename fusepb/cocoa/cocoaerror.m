@@ -41,6 +41,44 @@
 #include "ui/ui.h"
 #include "ui/ui_internals.h"
 #include "settings.h"
+#include "automation/automation.h"
+#include "fuse-engine.h"
+#include "models/HostDiagnostics.h"
+
+/* Fuse 1.10.2 has no diagnostic callback on bulk preparation. Only ui.c
+   is built with ENABLE_AUTOMATION, exposing its diagnostic tap without
+   running automation. Replace this adapter when the bulk API supports it. */
+static _Thread_local void *diagnostic_inbox;
+
+void
+automation_diagnostic( ui_error_level severity, const char *message )
+{
+  if( !diagnostic_inbox || !fuse_host_resources_active() ) return;
+  fuse_diagnostic_level level = FUSE_DIAGNOSTIC_ERROR;
+  if( severity == UI_ERROR_INFO ) level = FUSE_DIAGNOSTIC_INFO;
+  if( severity == UI_ERROR_WARNING ) level = FUSE_DIAGNOSTIC_WARNING;
+  cocoa_copy_host_diagnostic( diagnostic_inbox, level, message );
+}
+
+fuse_init_result
+cocoa_prepare_with_inbox( const settings_info *host,
+                          const fuse_host_resources *resources, NSMutableArray *inbox )
+{
+  /* Borrow the session's inbox through failure cleanup or normal shutdown.
+     A rejected second preparation must not detach the live session. */
+  void *previous = diagnostic_inbox;
+  diagnostic_inbox = (__bridge void *)inbox;
+  fuse_init_result result = fuse_host_prepare_settings( host, resources );
+  if( result != FUSE_INIT_READY ) diagnostic_inbox = previous;
+  return result;
+}
+
+void
+cocoa_detach_diagnostics( void )
+{
+  diagnostic_inbox = NULL;
+}
+
 static int
 aqua_verror( ui_error_level severity, const char *message )
 {

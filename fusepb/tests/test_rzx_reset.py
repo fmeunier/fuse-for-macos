@@ -4,6 +4,8 @@ import pathlib
 import subprocess
 import tempfile
 
+from test_host_diagnostics import compile_ui, diagnostic_adapter
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -25,22 +27,13 @@ PREFIX = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <libspectrum.h>
-#define GCC_UNUSED __attribute__((unused))
-typedef enum { UI_ERROR_INFO, UI_ERROR_WARNING, UI_ERROR_ERROR } ui_error_level;
-static int console_count, dialog_count, stopped, reset_count, fail_stop, last_hard;
+extern libspectrum_error ui_libspectrum_error(libspectrum_error, const char *, va_list);
+extern void attach_diagnostics(NSMutableArray *inbox);
+extern void cocoa_detach_diagnostics(void);
+static int stopped, reset_count, fail_stop, last_hard;
 static int rzx_playback, rzx_recording;
 static libspectrum_rzx *recording;
-static int ui_verror_internal(ui_error_level severity, const char *format, va_list ap, int console) {
-  char message[512]; vsnprintf(message, sizeof(message), format, ap);
-  if(console) console_count++; else dialog_count++;
-  return 0;
-}
-static int ui_verror(ui_error_level severity, const char *format, va_list ap) {
-  return ui_verror_internal(severity, format, ap, 0);
-}
-'''
 
-MIDDLE = r'''
 static int emit(libspectrum_error error, const char *format, ...) {
   va_list ap; va_start(ap, format); ui_libspectrum_error(error, format, ap); va_end(ap); return 0;
 }
@@ -116,25 +109,29 @@ int main(void) {
     assert(!libspectrum_init());
     libspectrum_error_function_t old = libspectrum_error_function;
     libspectrum_error_function = ui_libspectrum_error;
+    NSMutableArray *inbox = [NSMutableArray array];
+    attach_diagnostics(inbox);
     TestEmulator *emulator = [TestEmulator new];
     start_replay();
     assert([emulator resetMachineHard:NO] == FUSE_HOST_OPERATION_BUSY && rzx_playback);
     emulator->isPaused = 1;
     assert([emulator resetMachineHard:NO] == FUSE_HOST_OPERATION_OK);
     assert(stopped == 1 && reset_count == 1 && !last_hard);
-    assert(!console_count && !dialog_count);
+    assert(!inbox.count);
     start_replay(); assert([emulator resetMachineHard:YES] == FUSE_HOST_OPERATION_OK);
     assert(stopped == 2 && reset_count == 2 && last_hard);
-    assert(!console_count && !dialog_count);
+    assert(!inbox.count);
     start_replay(); fail_stop = 1; assert([emulator resetMachineHard:NO] == FUSE_HOST_OPERATION_CANCELLED);
     assert(rzx_playback && reset_count == 2); fail_stop = 0;
     /* Real library mismatch must still be an error; only the raw detail is
        console-only. This is not the deliberate-reset path above. */
     int finished; libspectrum_snap *snap;
     assert(libspectrum_rzx_playback_frame(recording, &finished, &snap) == LIBSPECTRUM_ERROR_CORRUPT);
-    assert(console_count == 1 && !dialog_count);
+    assert(!inbox.count);
     emit(LIBSPECTRUM_ERROR_CORRUPT, "unrelated error %d", 4);
-    assert(dialog_count == 1);
+    assert(inbox.count == 1 && [inbox[0][@"message"] isEqual:@"libspectrum: unrelated error 4"]);
+    assert([inbox[0][@"level"] intValue] == FUSE_DIAGNOSTIC_ERROR);
+    cocoa_detach_diagnostics();
     [emulator resetMachineHard:NO]; assert(!rzx_playback && reset_count == 3);
     rzx_recording = 1; [emulator resetMachineHard:YES];
     assert(!rzx_recording && reset_count == 4 && last_hard);
@@ -169,8 +166,7 @@ int main(void) {
 
 def main():
   emulator = (ROOT / 'fusepb/models/Emulator.m').read_text()
-  ui = (ROOT / 'fuse/ui.c').read_text()
-  source = (PREFIX + function(ui, 'libspectrum_error\nui_libspectrum_error(') + MIDDLE +
+  source = (PREFIX +
             function(emulator, 'static int\nstop_rzx_before_reset(') + '\n' +
             function(emulator, 'static void\nbegin_settings_errors(') + '\n' +
             function(emulator, 'BOOL\ncocoa_capture_machine_error(') + '\n' +
@@ -184,14 +180,28 @@ def main():
   with tempfile.TemporaryDirectory(prefix='fuse-rzx-reset-') as directory:
     path = pathlib.Path(directory) / 'test.m'; binary = pathlib.Path(directory) / 'test'
     path.write_text(source)
-    subprocess.run(['xcrun', 'clang', '-g', '-fsanitize=address',
-                    '-I' + str(spectrum / 'include'), str(path),
+    # Keep real host types separate from the reset and Settings test doubles.
+    adapter = path.with_name('adapter.m')
+    adapter.write_text(diagnostic_adapter() + '''
+void attach_diagnostics(NSMutableArray *inbox) {
+  active = 1;
+  diagnostic_inbox = (__bridge void *)inbox;
+}
+''')
+    ui = path.with_name('ui.o')
+    compiler = compile_ui(ui, '-g', '-fsanitize=address', '-I' + str(spectrum / 'include'))
+    subprocess.run(compiler + [str(path), str(adapter), str(ui), '-Wl,-dead_strip',
                     str(spectrum / 'lib/libspectrum.a'),
                     str(deps / 'libgcrypt-prefix/lib/libgcrypt.a'),
                     str(deps / 'libgpg-error-prefix/lib/libgpg-error.a'),
                     '-liconv', '-lbz2', '-lz', '-framework', 'Foundation',
-                    '-o', str(binary)], check=True)
-    subprocess.run([str(binary)], check=True, timeout=20)
+                    '-o', str(binary)], cwd=ROOT, check=True)
+    result = subprocess.run([str(binary)], stderr=subprocess.PIPE, text=True, timeout=20)
+    if result.returncode:
+      raise RuntimeError(result.stderr)
+    mismatch = 'libspectrum: libspectrum_rzx_playback_frame: wrong number of INs in frame '
+    if result.stderr.count(mismatch) != 1 or 'expected 1, got 0' not in result.stderr:
+      raise RuntimeError(f'Expected exactly one console mismatch: {result.stderr}')
 
 
 if __name__ == '__main__':

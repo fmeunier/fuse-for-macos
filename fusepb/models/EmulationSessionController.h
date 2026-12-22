@@ -14,7 +14,7 @@
 #import "RecordingState.h"
 #import "PokeFinderCommand.h"
 
-void cocoa_invalidate_disk_menus( void );
+void cocoa_invalidate_media_menus( void );
 
 #include <libspectrum.h>
 

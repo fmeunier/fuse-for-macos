@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Cocoa 1.10.2 bridge with simulated engine init and teardown."""
+"""Exercise Fuse ui.c and the Cocoa diagnostic tap during a simulated session."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,44 +7,34 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def function(source, signature):
-  start = source.index(signature)
-  return source[start:source.index('\n}', start) + 2] + '\n'
-
-
 PREFIX = r'''
+#include <config.h>
 #import "HostDiagnostics.h"
-#include "fuse-host-settings.h"
+#include "automation/automation.h"
 #include <assert.h>
-struct fuse_host_config {
-  fuse_host_diagnostic_fn diagnostic;
-  void *diagnostic_context;
-};
-static fuse_host_diagnostic_fn host_diagnostic;
-static void *host_diagnostic_context;
-static struct {
-  int phase, callback_owned, resource_failed;
-  libspectrum_error_function_t previous_error_function;
-} legacy_ownership;
-enum { LEGACY_FRESH, LEGACY_STARTING, LEGACY_READY, LEGACY_CLOSED };
-libspectrum_error_function_t libspectrum_error_function;
-static int fail;
-static void fuse_host_begin_resources(const fuse_host_resources *resources) {}
+const char *fuse_progname = "diagnostics";
+static int fail, active, closed;
+int fuse_host_resources_active(void) { return active; }
+void fuse_engine_notify_diagnostic(fuse_diagnostic_level level, const char *message) {}
+int ui_error_specific(ui_error_level level, const char *message) { assert(0); return 1; }
 static int acquire(void *context, const char *name, fuse_host_rom *rom) { return 1; }
-'''
-STUBS = r'''
-static int fuse_init(int argc, char **argv, const fuse_host_config *config,
-                     const settings_info *settings, void *load) {
-  char message[] = "startup";
-  assert(!config && settings && !load);
-  fuse_engine_notify_diagnostic(FUSE_DIAGNOSTIC_WARNING, message);
-  message[0] = 'X';
-  return fail;
+void fuse_shutdown(void) {
+  ui_error(UI_ERROR_INFO, "cleanup");
+  active = 0;
+  closed = 1;
 }
-static void fuse_end(void) {
-  fuse_engine_notify_diagnostic(FUSE_DIAGNOSTIC_INFO, "cleanup");
-  fuse_engine_set_host_diagnostics(NULL, NULL, NULL);
-  legacy_ownership.phase = LEGACY_CLOSED;
+fuse_init_result fuse_host_prepare_settings(const settings_info *settings,
+                                            const fuse_host_resources *resources) {
+  if(closed) return FUSE_INIT_CLOSED;
+  if(active) return FUSE_INIT_BUSY;
+  if(settings->snapshot) return FUSE_INIT_INVALID_ARGUMENT;
+  ui_error_console(UI_ERROR_INFO, "before resources");
+  active = 1;
+  char message[] = "startup";
+  ui_error(UI_ERROR_WARNING, "%s", message);
+  message[0] = 'X';
+  if(fail) fuse_shutdown();
+  return fail ? FUSE_INIT_FAILED : FUSE_INIT_READY;
 }
 '''
 TEST = r'''
@@ -61,29 +51,29 @@ int main(int argc, char **argv) {
         settings.start_machine = "48";
         settings.start_scaler_mode = "normal";
         settings.snapshot = "unapproved.szx";
-        assert(cocoa_prepare_settings_with_diagnostics(&settings, &resources,
-          cocoa_copy_host_diagnostic, inbox) == FUSE_INIT_INVALID_ARGUMENT);
-        assert(!host_diagnostic && !inbox.count);
+        assert(cocoa_prepare_with_inbox(&settings, &resources, inbox) == FUSE_INIT_INVALID_ARGUMENT);
+        assert(!diagnostic_inbox && !inbox.count);
         settings.snapshot = NULL;
-        assert(cocoa_prepare_settings_with_diagnostics(&settings, &resources,
-          cocoa_copy_host_diagnostic, inbox) == (fail ? FUSE_INIT_FAILED : FUSE_INIT_READY));
+        assert(cocoa_prepare_with_inbox(&settings, &resources, inbox) ==
+               (fail ? FUSE_INIT_FAILED : FUSE_INIT_READY));
         if(!fail) {
-          assert(cocoa_prepare_settings_with_diagnostics(&settings, &resources,
-            NULL, NULL) == FUSE_INIT_BUSY);
-          fuse_engine_notify_diagnostic(FUSE_DIAGNOSTIC_ERROR, "runtime");
-          fuse_engine_notify_diagnostic(FUSE_DIAGNOSTIC_ERROR,
+          assert(cocoa_prepare_with_inbox(&settings, &resources, nil) == FUSE_INIT_BUSY);
+          ui_error(UI_ERROR_ERROR, "runtime");
+          ui_error_console(UI_ERROR_ERROR,
             "libspectrum: libspectrum_rzx_playback_frame: wrong number of INs in frame 4");
-          fuse_end();
+          fuse_shutdown();
+          cocoa_detach_diagnostics();
         }
-        assert(!host_diagnostic && !host_diagnostic_context);
-        assert(cocoa_prepare_settings_with_diagnostics(&settings, &resources,
-          NULL, NULL) == FUSE_INIT_CLOSED);
+        assert(!diagnostic_inbox);
+        assert(cocoa_prepare_with_inbox(&settings, &resources, nil) == FUSE_INIT_CLOSED);
         cocoa_deliver_host_diagnostics(inbox, ^(NSArray *batch) {
           assert([NSThread isMainThread] && !delivered);
           assert(batch.count == (fail ? 2 : 3));
           assert([batch[0][@"message"] isEqual:@"startup"]);
           assert([batch[0][@"level"] intValue] == FUSE_DIAGNOSTIC_WARNING);
-          if(!fail) assert([batch[1][@"message"] isEqual:@"runtime"]);
+          if(!fail) assert([batch[1][@"message"] isEqual:@"runtime"] &&
+                           [batch[1][@"level"] intValue] == FUSE_DIAGNOSTIC_ERROR);
+          assert([batch.lastObject[@"level"] intValue] == FUSE_DIAGNOSTIC_INFO);
           assert([batch.lastObject[@"message"] isEqual:@"cleanup"]);
           delivered = 1;
         });
@@ -103,25 +93,33 @@ int main(int argc, char **argv) {
 '''
 
 
-def main():
-  core = (ROOT / 'fuse/fuse.c').read_text()
-  config = (ROOT / 'fuse/fuse-config.c').read_text()
-  assert 'fuse_engine_set_host_diagnostics( NULL, NULL, NULL );' in core[core.index('static int fuse_end(void)\n{'):]
-  source = (PREFIX + function(config, 'void\nfuse_engine_set_host_diagnostics(') +
-            function(config, 'void\nfuse_engine_notify_diagnostic(') + STUBS +
-            function(core, 'static int\nsettings_request_startup_actions(') +
-            function(core, 'static fuse_init_result\nprepare_host(') +
-            function(core, 'fuse_init_result\ncocoa_prepare_settings_with_diagnostics(') + TEST)
+def diagnostic_adapter():
+  adapter = (ROOT / 'fusepb/cocoa/cocoaerror.m').read_text()
+  return PREFIX + adapter[adapter.index('static _Thread_local'):adapter.index('static int\naqua_verror')]
+
+
+def compile_ui(ui, *flags):
   deps = ROOT / 'fusepb/build/Fuse.build/DerivedSources/deps'
+  compiler = ['xcrun', 'clang', '-fblocks', '-flto', *flags,
+              '-Ifusepb/build/Fuse.build/Deployment/Fuse.build/DerivedSources/generated',
+              '-Ifusepb/models', '-Ifusepb', '-Ifuse',
+              '-I' + str(deps / 'libgcrypt-prefix/include'),
+              '-I' + str(deps / 'libgpg-error-prefix/include')]
+  subprocess.run(compiler + ['-DENABLE_AUTOMATION', '-c', 'fuse/ui.c', '-o', str(ui)],
+                 cwd=ROOT, check=True)
+  return compiler
+
+
+def main():
+  source = diagnostic_adapter() + TEST
   with tempfile.TemporaryDirectory(prefix='fuse-diag-') as directory:
     path = Path(directory) / 'test.m'
     path.write_text(source)
     binary = path.with_suffix('')
-    subprocess.run(['xcrun', 'clang', '-fblocks', '-Ifusepb/build/Fuse.build/Deployment/Fuse.build/DerivedSources/generated',
-                    '-Ifusepb/models', '-Ifusepb', '-Ifuse',
-                    '-I' + str(deps / 'libgcrypt-prefix/include'),
-                    '-I' + str(deps / 'libgpg-error-prefix/include'), str(path),
-                    '-framework', 'Foundation', '-o', str(binary)], cwd=ROOT, check=True)
+    ui = path.with_suffix('.o')
+    compiler = compile_ui(ui)
+    subprocess.run(compiler + [str(path), str(ui), '-Wl,-dead_strip', '-framework',
+                               'Foundation', '-o', str(binary)], cwd=ROOT, check=True)
     for args in ([], ['fail']):
       subprocess.run([str(binary), *args], timeout=10, check=True)
   print('host-diagnostics: passed (simulated startup, runtime and cleanup)')

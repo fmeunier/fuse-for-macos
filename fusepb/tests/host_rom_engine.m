@@ -153,7 +153,7 @@ static void check_runtime_change( Emulator *worker, const char *mode );
 
 @interface Emulator (RuntimeMediaProbe)
 - (BOOL)answerQuit:(uint64_t)identifier choice:(fuse_media_decision_choice)choice path:(NSString *)path;
-- (void)publishDiskMenusIfNeeded;
+- (void)publishMediaMenusIfNeeded;
 - (BOOL)answerMedia:(fuse_media_decision_id)identifier question:(RuntimeMediaQuestion)kind
              choice:(fuse_media_decision_choice)choice path:(NSString *)path merge:(BOOL)merge;
 @end
@@ -424,7 +424,7 @@ check_storage_menus( Emulator *worker )
 {
   NSArray *targets = [worker storageTargets];
   assert( targets );
-  [worker publishDiskMenusIfNeeded];
+  [worker publishMediaMenusIfNeeded];
   dispatch_sync( dispatch_get_main_queue(), ^{
     FuseController *controller = [FuseController singleton];
     for( NSUInteger slot = 0; slot < 2; slot++ ) {
@@ -1307,10 +1307,19 @@ check_recording_commands( Emulator *worker )
 }
 
 static void
+check_tape_record_menu( NSString *title )
+{
+  dispatch_sync( dispatch_get_main_queue(), ^{
+    NSMenuItem *item = [[FuseController singleton] valueForKey:@"tapeRecord"];
+    assert( [item.title isEqual:title] );
+  });
+}
+
+static void
 check_disk_menus( Emulator *worker )
 {
   NSDictionary *a = [worker diskSnapshot:0], *b = [worker diskSnapshot:1];
-  [worker publishDiskMenusIfNeeded];
+  [worker publishMediaMenusIfNeeded];
   dispatch_sync( dispatch_get_main_queue(), ^{
     FuseController *controller = [FuseController singleton];
     for( NSString *suffix in @[ @"A", @"B" ] ) {
@@ -2057,10 +2066,25 @@ probe_host_rom_init( int argc, char **argv )
       [worker tapeToggleRecord];
       assert( ![[worker tapeSnapshot][@"recording"] boolValue] );
       assert( ![[worker submitSettings:@{ @"tapetraps": @NO }][@"values"][@"tapetraps"] boolValue] );
+      /* Drain startup and Settings invalidations before testing recording. */
+      [worker publishMediaMenusIfNeeded];
+      check_tape_record_menu( @"Record" );
       [worker tapeToggleRecord];
       assert( [[worker tapeSnapshot][@"recording"] boolValue] );
+      /* The real notification must defer publication to the worker turn. */
+      check_tape_record_menu( @"Record" );
+      [worker publishMediaMenusIfNeeded];
+      check_tape_record_menu( @"Stop Recording" );
+      /* Legacy paths and conflicting flags are not authoritative. */
+      assert( !ui_menu_item_set_active( "/Media/Tape/Record Stop", 0 ) );
+      assert( !ui_menu_item_set_active( "unrelated", 1 ) );
+      [worker publishMediaMenusIfNeeded];
+      check_tape_record_menu( @"Stop Recording" );
+      assert( !ui_get_save_filename( "Fuse - Write Tape" ) );
       assert( [worker tapeWrite:"missing/test.tzx"] );
       assert( ![[worker tapeSnapshot][@"recording"] boolValue] );
+      [worker publishMediaMenusIfNeeded];
+      check_tape_record_menu( @"Record" );
       [worker unpause];
       assert( ![worker tapeWrite:"copy.tzx"] );
       [worker unpause];
