@@ -46,21 +46,6 @@
 
 #define MESSAGE_MAX_LENGTH 256
 
-ui_media_drive_info_t *
-cocoaui_find_disk_drive( int which )
-{
-  int controller;
-
-  for( controller = UI_MEDIA_CONTROLLER_PLUS3;
-       controller <= UI_MEDIA_CONTROLLER_DIDAKTIK; controller++ ) {
-    ui_media_drive_info_t *drive = ui_media_drive_find( controller, which );
-    if( drive && drive->is_available && drive->is_available() )
-      return drive;
-  }
-
-  return NULL;
-}
-
 int
 ui_init( int *argc, char ***argv )
 {
@@ -146,6 +131,8 @@ ui_tape_write( void )
   return [[Emulator instance] tapeWrite];
 }
 
+/* Only the pinned legacy driver calls this. Refuse nested host operations
+   rather than reporting a successful save and ejecting a dirty image. */
 int
 ui_disk_write( int which, int saveas )
 {

@@ -32,6 +32,7 @@
 #include "rzx.h"
 #include "phantom_typist.h"
 #include "ui/ui.h"
+#include "ui/scaler/scaler.h"
 #include "HostROMPreflight.h"
 #include "HostLifecycle.h"
 #pragma clang diagnostic push
@@ -1756,6 +1757,31 @@ probe_host_rom_init( int argc, char **argv )
       check_mouse( worker );
       NSDictionary *opening = [worker settingsSnapshot];
       assert( [opening[@"rom480"] isEqual:@"48.rom"] );
+      assert( [opening[@"graphicsfilter"] isEqual:@"normal"] && current_scaler == SCALER_NORMAL );
+      /* Framebuffer installation is synchronous. A change must install once,
+         and selecting the active filter must not replace the framebuffer. */
+      SEL install = @selector(applyFramebufferWithValue:);
+      Method method = class_getInstanceMethod( EmulationSessionController.class, install );
+      IMP originalInstall = method_getImplementation( method );
+      __block unsigned installs = 0;
+      IMP observer = imp_implementationWithBlock( ^(id session, NSValue *framebuffer) {
+        assert( [NSThread isMainThread] );
+        installs++;
+        ((void (*)(id, SEL, NSValue *))originalInstall)( session, install, framebuffer );
+      } );
+      method_setImplementation( method, observer );
+      for( NSString *mode in @[ @"tv2x", @"tv2x", @"paltv3x", @"normal" ] ) {
+        unsigned expected = installs + ![@(scaler_id( current_scaler )) isEqual:mode];
+        NSDictionary *selection = [worker submitSettings:@{ @"graphicsfilter": mode }];
+        assert( [selection[@"result"] intValue] == FUSE_HOST_OPERATION_OK );
+        assert( current_scaler < SCALER_NUM && [@(scaler_id( current_scaler )) isEqual:mode] );
+        assert( [selection[@"values"][@"graphicsfilter"] isEqual:mode] );
+        assert( [[worker settingsSnapshot][@"graphicsfilter"] isEqual:mode] );
+        assert( installs == expected );
+      }
+      method_setImplementation( method, originalInstall );
+      imp_removeBlock( observer );
+      fprintf( stderr, "host-video: scaler selection, framebuffer installs and readback passed\n" );
       /* Disabled is projected to Cocoa, never submitted as a host mode.
          Re-enabling must restore either value of the independent switch. */
       for( NSNumber *requested in @[ @NO, @YES ] ) {

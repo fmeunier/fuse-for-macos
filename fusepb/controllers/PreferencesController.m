@@ -39,7 +39,6 @@
 #import "Joysticks.h"
 #import "HIDJoysticks.h"
 
-#import "ScalerNameToIdTransformer.h"
 #import "MachineScalerIsEnabled.h"
 #import "MachineNameToIdTransformer.h"
 #import "VolumeSliderToPrefTransformer.h"
@@ -276,15 +275,9 @@ cocoa_video_machine_is_timex_enabled( const char *machine )
 
 +(void) initialize
 {
-  ScalerNameToIdTransformer *sNToITransformer;
   MachineScalerIsEnabled *machineScalerIsEnabled;
   MachineNameToIdTransformer *mToITransformer;
   VolumeSliderToPrefTransformer *vsToPTransformer;
-
-  sNToITransformer = [[[ScalerNameToIdTransformer alloc] init] autorelease];
-
-  [NSValueTransformer setValueTransformer:sNToITransformer
-                                  forName:@"ScalerNameToIdTransformer"];
 
   machineScalerIsEnabled = [MachineScalerIsEnabled
                                 machineScalerIsEnabledWithInt:1];

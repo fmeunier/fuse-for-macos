@@ -176,7 +176,6 @@
 		B61F468909121DF100C8096C /* ts2068.c in Sources */ = {isa = PBXBuildFile; fileRef = B6F060A5078FB55400CD5D95 /* ts2068.c */; };
 		B61F468A09121DF100C8096C /* sfifo.c in Sources */ = {isa = PBXBuildFile; fileRef = B6F06100078FC2C900CD5D95 /* sfifo.c */; };
 		B61F468B09121DF100C8096C /* PreferencesController.m in Sources */ = {isa = PBXBuildFile; fileRef = B650F73F07E7CD3F00E4F3AF /* PreferencesController.m */; settings = {COMPILER_FLAGS = "-fobjc-exceptions"; }; };
-		B61F468C09121DF100C8096C /* ScalerNameToIdTransformer.m in Sources */ = {isa = PBXBuildFile; fileRef = B67F3C1507ED1C9D0045339F /* ScalerNameToIdTransformer.m */; };
 		B61F468D09121DF100C8096C /* MachineScalerIsEnabled.m in Sources */ = {isa = PBXBuildFile; fileRef = B67F3C5007ED34530045339F /* MachineScalerIsEnabled.m */; };
 		B61F468E09121DF100C8096C /* MachineNameToIdTransformer.m in Sources */ = {isa = PBXBuildFile; fileRef = B67F3CC407EE0A130045339F /* MachineNameToIdTransformer.m */; };
 		B61F468F09121DF100C8096C /* CAMachines.m in Sources */ = {isa = PBXBuildFile; fileRef = B6CC83000800E408006EFFB9 /* CAMachines.m */; };
@@ -711,8 +710,6 @@
 		B6772EF61FDFECC1002B4AAD /* phantom_typist.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = phantom_typist.c; sourceTree = "<group>"; };
 		B678E4060608FB4300678A33 /* spec_se.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; path = spec_se.c; sourceTree = "<group>"; };
 		B67DC2180B63835100FA31B6 /* cocoastatusbar.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = cocoastatusbar.m; sourceTree = "<group>"; };
-		B67F3C1407ED1C9D0045339F /* ScalerNameToIdTransformer.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = ScalerNameToIdTransformer.h; path = transformers/ScalerNameToIdTransformer.h; sourceTree = SOURCE_ROOT; };
-		B67F3C1507ED1C9D0045339F /* ScalerNameToIdTransformer.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; name = ScalerNameToIdTransformer.m; path = transformers/ScalerNameToIdTransformer.m; sourceTree = SOURCE_ROOT; };
 		B67F3C4F07ED34530045339F /* MachineScalerIsEnabled.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = MachineScalerIsEnabled.h; path = transformers/MachineScalerIsEnabled.h; sourceTree = SOURCE_ROOT; };
 		B67F3C5007ED34530045339F /* MachineScalerIsEnabled.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; name = MachineScalerIsEnabled.m; path = transformers/MachineScalerIsEnabled.m; sourceTree = SOURCE_ROOT; };
 		B67F3CC307EE0A130045339F /* MachineNameToIdTransformer.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = MachineNameToIdTransformer.h; path = transformers/MachineNameToIdTransformer.h; sourceTree = SOURCE_ROOT; };
@@ -1449,8 +1446,6 @@
 				B67F3CC407EE0A130045339F /* MachineNameToIdTransformer.m */,
 				B67F3C4F07ED34530045339F /* MachineScalerIsEnabled.h */,
 				B67F3C5007ED34530045339F /* MachineScalerIsEnabled.m */,
-				B67F3C1407ED1C9D0045339F /* ScalerNameToIdTransformer.h */,
-				B67F3C1507ED1C9D0045339F /* ScalerNameToIdTransformer.m */,
 				B66D6C9608115FC200FAE6F3 /* VolumeSliderToPrefTransformer.h */,
 				B66D6C9708115FC200FAE6F3 /* VolumeSliderToPrefTransformer.m */,
 			);
@@ -2885,7 +2880,6 @@
 				B7A1C40B3A75C10000C0DE01 /* RecordingPreferencesContainerView.swift in Sources */,
 				B61700FE163EAFC600142336 /* SoundPreferencesContainerView.swift in Sources */,
 				B7A1C40D3A75C20000C0DE01 /* VideoPreferencesContainerView.swift in Sources */,
-				B61F468C09121DF100C8096C /* ScalerNameToIdTransformer.m in Sources */,
 				B61F468D09121DF100C8096C /* MachineScalerIsEnabled.m in Sources */,
 				B61F468E09121DF100C8096C /* MachineNameToIdTransformer.m in Sources */,
 				B61F468F09121DF100C8096C /* CAMachines.m in Sources */,

@@ -20,7 +20,8 @@ def method(source):
   while depth:
     depth += (source[end] == "{") - (source[end] == "}")
     end += 1
-  return source[start:end]
+  lookup = source.index('static BOOL\ncopy_native_drive(')
+  return source[lookup:source.index('\n}', lookup) + 2] + '\n' + source[start:end]
 
 
 PREFIX = r'''
@@ -31,7 +32,9 @@ PREFIX = r'''
 #include <string.h>
 #include "fuse.h"
 #include "fuse-engine.h"
+#include "fuse-host-media.h"
 #include "settings.h"
+#include "settings_cocoa.h"
 #include "peripherals/disk/fdd.h"
 #include "ui/uimedia.h"
 #undef NDEBUG
@@ -76,9 +79,13 @@ int utils_file_read(utils_file *file) {
   free(name);
   return result;
 }
-static ui_media_drive_info_t *cocoaui_find_disk_drive(int which) {
-  return which == 0 ? &drive : NULL;
+static int busy;
+static int available(void) { return 1; }
+fuse_host_operation_result fuse_engine_check_operation(void) {
+  return busy ? FUSE_HOST_OPERATION_BUSY : FUSE_HOST_OPERATION_OK;
 }
+void fuse_engine_begin_operation(void) { assert(!busy); busy = 1; }
+void fuse_engine_end_operation(void) { assert(busy); busy = 0; }
 @interface DiskSaveController : NSObject {
 @public
   NSMutableArray *recents;
@@ -87,6 +94,7 @@ static ui_media_drive_info_t *cocoaui_find_disk_drive(int which) {
 @end
 @implementation DiskSaveController
 #define proxy_session self
+- (BOOL)canPerformPausedOperation { return fuse_emulation_paused > 0; }
 - (NSString *)chooseDiskPath:(NSString *)title types:(NSArray *)types {
   assert([title isEqualToString:@"Write +3 Drive A As"]);
   assert(fuse_emulation_paused > 0);
@@ -101,16 +109,27 @@ static ui_media_drive_info_t *cocoaui_find_disk_drive(int which) {
 
 SUFFIX = r'''
 @end
+#if COCOA_PINNED_SETTINGS
 int ui_disk_write(int which, int saveas) {
   save_calls++;
   return [controller diskWrite:which saveAs:saveas != 0];
 }
+#else
+/* The release's legacy driver owns its write and frees the chooser result.
+   Native explicit saves below exercise the same worker on both layouts. */
+char *ui_media_choose_save_path(const char *name) {
+  assert(!strcmp(name, drive.name) && fuse_emulation_paused == 2);
+  chooser_calls++;
+  return chosen_path ? utils_safe_strdup(chosen_path) : NULL;
+}
+#endif
 static void setup(void) {
   disk_close(&floppy.disk);
   memset(&floppy, 0, sizeof(floppy));
   assert(disk_open(&floppy.disk, "fixture.dsk", 0, 0) == DISK_OK);
   libspectrum_free(floppy.disk.filename);
   floppy.disk.filename = NULL;
+  floppy.type = FDD_SHUGART;
   floppy.loaded = floppy.disk.dirty = 1;
   chosen_path = NULL; chooser_calls = save_calls = 0;
   eject_choice = UI_CONFIRM_SAVE_SAVE;
@@ -133,11 +152,36 @@ static void check_image(const char *path) {
 }
 static void check_empty(void) {
   assert(!floppy.loaded && !floppy.disk.data && !floppy.disk.filename);
-  assert(fuse_emulation_paused == 0);
+  assert(fuse_emulation_paused == 1 && !busy);
+}
+static int unavailable(void) { return 0; }
+static void check_routing(void) {
+  disk_drive_info_t drives[FUSE_DISK_CONTROLLER_DIDAKTIK + 1] = {0};
+  fuse_disk_drive_info *info;
+  assert(copy_native_drive(0, &info) && !info);
+  for(int i = FUSE_DISK_CONTROLLER_DIDAKTIK; i >= (int)FUSE_DISK_CONTROLLER_PLUS3; i--) {
+    drives[i].name = "Drive B";
+    drives[i].controller_index = i;
+    drives[i].drive_index = 1;
+    drives[i].is_available = available;
+    assert(!disk_drive_register(&drives[i]));
+    assert(copy_native_drive(1, &info) && info && info->controller == i && !info->enabled);
+    fuse_disk_drive_info_free(info);
+  }
+  for(int i = FUSE_DISK_CONTROLLER_PLUS3; i <= FUSE_DISK_CONTROLLER_DIDAKTIK; i++) {
+    assert(copy_native_drive(1, &info) && info && info->controller == i);
+    fuse_disk_drive_info_free(info);
+    drives[i].is_available = unavailable;
+  }
+  assert(copy_native_drive(1, &info) && !info);
+  assert(!copy_native_drive(2, &info) && !info);
+  disk_drive_end();
 }
 int main(void) {
   @autoreleasepool {
     assert(libspectrum_init() == LIBSPECTRUM_ERROR_NONE);
+    check_routing();
+    drive.is_available = available;
     drive.name = "+3 Drive A";
     drive.controller_index = FUSE_DISK_CONTROLLER_PLUS3;
     drive.drive_index = 0; drive.fdd = &floppy;
@@ -147,13 +191,21 @@ int main(void) {
 
     /* The reported crash: an unnamed modified disk needs a chooser on eject. */
     setup(); chosen_path = "eject-save.dsk";
-    fuse_emulation_pause(); /* Native eject caller already owns a pause. */
+    assert([controller diskWrite:0 saveAs:YES] && !chooser_calls);
+    fuse_emulation_pause(); /* Native caller owns the pause. */
+    busy = 1;
+    assert([controller diskWrite:0 saveAs:YES]);
+#if COCOA_PINNED_SETTINGS
+    assert(disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
+#endif
+    assert(floppy.loaded && floppy.disk.dirty && !chooser_calls && busy);
+    busy = save_calls = 0;
     assert(!disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
-    assert(fuse_emulation_paused == 1);
-    fuse_emulation_unpause();
     check_empty(); check_image("eject-save.dsk");
-    assert(chooser_calls == 1 && save_calls == 1);
-    assert([((DiskSaveController *)controller)->recents count] == 1);
+    assert(chooser_calls == 1);
+#if COCOA_PINNED_SETTINGS
+    assert(save_calls == 1 && [((DiskSaveController *)controller)->recents count] == 1);
+#endif
 
     /* Explicit Save As, overwrite without a chooser, and Save As to a new path. */
     setup(); chosen_path = "first.dsk";
@@ -165,6 +217,8 @@ int main(void) {
     floppy.disk.dirty = 1; chosen_path = "renamed.dsk";
     assert(![controller diskWrite:0 saveAs:YES]);
     assert(!strcmp(floppy.disk.filename, "renamed.dsk"));
+    assert([((DiskSaveController *)controller)->recents isEqualToArray:
+            (@[@"first.dsk", @"first.dsk", @"renamed.dsk"])]);
     floppy.disk.dirty = 1; chooser_calls = 0; chosen_path = NULL;
     assert(!disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
     assert(chooser_calls == 0);
@@ -178,14 +232,14 @@ int main(void) {
     assert(disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
     assert(floppy.loaded && floppy.disk.dirty && !floppy.disk.filename);
     assert(![((DiskSaveController *)controller)->recents count]);
-    assert(fuse_emulation_paused == 0);
+    assert(fuse_emulation_paused == 1);
 
     /* A real open failure must not eject or create a recent-file entry. */
     chosen_path = "missing-directory/failed.dsk";
     assert(disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
     assert(floppy.loaded && floppy.disk.dirty && !floppy.disk.filename);
     assert(![((DiskSaveController *)controller)->recents count]);
-    assert(fuse_emulation_paused == 0);
+    assert(fuse_emulation_paused == 1);
 
     /* Failure with an existing destination must also retain its owned name. */
     chosen_path = "retained.dsk";
@@ -197,11 +251,12 @@ int main(void) {
     assert(floppy.loaded && floppy.disk.dirty);
     assert(!strcmp(floppy.disk.filename, "retained.dsk"));
     assert(![((DiskSaveController *)controller)->recents count]);
-    assert(fuse_emulation_paused == 0);
+    assert(fuse_emulation_paused == 1);
     eject_choice = UI_CONFIRM_SAVE_DONTSAVE;
     assert(!disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
     check_empty(); check_image("retained.dsk");
 
+    fuse_emulation_unpause();
     disk_drive_end();
     [((DiskSaveController *)controller)->recents release];
     [controller release];

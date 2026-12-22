@@ -140,7 +140,7 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(void) diskInsertNew:(int)which;
 -(void) diskInsert:(const char *)filename inDrive:(int)which;
 -(void) diskEject:(int)drive;
--(void) diskSave:(int)drive saveAs:(bool)saveas;
+-(int) diskWrite:(int)which saveAs:(bool)saveas;
 -(bycopy NSDictionary *) diskSnapshot:(int)slot;
 -(bycopy NSArray *) storageTargets;
 -(BOOL) changeStorage:(bycopy NSDictionary *)target path:(bycopy NSString *)path eject:(BOOL)eject;
@@ -199,7 +199,6 @@ BOOL cocoa_capture_machine_error( const char *message );
 -(ui_confirm_save_t) confirmSave:(NSString*)theMessage;
 -(int) confirm:(NSString*)theMessage;
 -(int) tapeWrite;
--(int) diskWrite:(int)which saveAs:(bool)saveas;
 -(int) if1MdrWrite:(int)which saveAs:(bool)saveas;
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs;
 

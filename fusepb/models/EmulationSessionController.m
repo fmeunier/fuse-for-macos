@@ -390,7 +390,7 @@ overlay_item_state( ui_statusbar_state state )
 }
 -(void) diskSave:(int)drive saveAs:(bool)saveas
 {
-  [proxy_emulator diskSave:drive saveAs:saveas];
+  [proxy_emulator diskWrite:drive saveAs:saveas];
 }
 -(void) diskFlip:(int)drive side:(int)flip
 {

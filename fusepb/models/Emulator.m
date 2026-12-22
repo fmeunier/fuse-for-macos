@@ -68,7 +68,6 @@
 #include "ui/ui.h"
 #include "ui/ui_internals.h"
 #include "ui/uijoystick.h"
-#include "ui/uimedia.h"
 #include "utils.h"
 #include "z80/z80.h"
 
@@ -280,17 +279,33 @@ cocoa_invalidate_disk_menus( void )
   atomic_store( &diskMenusDirty, true );
 }
 
+/* The native A/B menus address the first available controller, even when
+   its drive is disabled. Distinguish an empty slot from a busy engine. */
+static BOOL
+copy_native_drive( int slot, fuse_disk_drive_info **info )
+{
+  *info = NULL;
+  if( slot < 0 || slot > 1 ) return NO;
+  for( int controller = FUSE_DISK_CONTROLLER_PLUS3;
+       controller <= FUSE_DISK_CONTROLLER_DIDAKTIK; controller++ ) {
+    fuse_host_operation_result result = fuse_host_copy_disk_drive_info( controller, slot, info );
+    if( result == FUSE_HOST_OPERATION_INVALID_ARGUMENT ) continue; /* Not registered. */
+    if( result != FUSE_HOST_OPERATION_OK ) return NO;
+    if( (*info)->available ) return YES;
+    fuse_disk_drive_info_free( *info );
+    *info = NULL;
+  }
+  return YES;
+}
+
 -(bycopy NSDictionary *) diskSnapshot:(int)slot
 {
   if( slot < 0 || slot > 1 || fuse_exiting || machineFailure || decisionPending ||
       pendingSettings.candidate || !machine_current ) return nil;
 
-  /* Match the first available controller used by the native disk commands. */
-  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( slot );
-  if( !drive ) return @{};
-  fuse_disk_drive_info *info = NULL;
-  if( fuse_host_copy_disk_drive_info( drive->controller_index, slot, &info ) !=
-      FUSE_HOST_OPERATION_OK ) return nil;
+  fuse_disk_drive_info *info;
+  if( !copy_native_drive( slot, &info ) ) return nil;
+  if( !info ) return @{};
   NSDictionary *snapshot = @{ @"controller": @(info->controller), @"name": @(info->name),
     @"enabled": @(info->available && info->enabled), @"loaded": @(info->loaded),
     @"flipped": @(info->flipped), @"protected": @(info->write_protected) };
@@ -1358,8 +1373,10 @@ apply_adapter_edits( NSDictionary *edits )
     publish_video_settings( &settings_current );
   display_refresh_all();
   const char *mode = settings_current.start_scaler_mode;
-  if( mode && current_scaler != scaler_get_type( mode ) && !scaler_select_id( mode ) )
-    uidisplay_hotswap_gfx_mode();
+  /* SCALER_NUM means no active scaler. Selection performs its own display
+     swap and may replace the string owned by settings_current. */
+  if( mode && ( current_scaler >= SCALER_NUM || strcmp( mode, scaler_id( current_scaler ) ) ) )
+    scaler_select_id( mode );
   if( edits[@"joy1num"] || edits[@"joy2num"] ) {
     /* Reopen the selected devices, not Fuse's module registrations. */
     ui_joystick_end();
@@ -1551,21 +1568,20 @@ apply_adapter_edits( NSDictionary *edits )
 -(void) changeDisk:(int)slot filename:(const char *)filename eject:(BOOL)eject
 {
   if( ![self canPerformPausedOperation] ) return;
-  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( slot );
-  if( !drive ) return;
-  fuse_disk_controller controller = drive->controller_index;
+  fuse_disk_drive_info *info;
+  if( !copy_native_drive( slot, &info ) || !info ) return;
+  fuse_disk_controller controller = info->controller;
+  BOOL named = info->filename != NULL;
+  fuse_disk_drive_info_free( info );
   fuse_open_request request = { .question = FUSE_OPEN_SAVE_FLOPPY };
   fuse_host_operation_result result;
   if( filename ) {
     result = fuse_host_insert_disk_file( controller, slot, filename, &request );
   } else {
     /* New and Eject return only an ID. Copy the outgoing target first. */
-    fuse_disk_drive_info *info = NULL;
-    if( fuse_host_copy_disk_drive_info( controller, slot, &info ) != FUSE_HOST_OPERATION_OK ) return;
     request.detail.floppy.controller = controller;
     request.detail.floppy.slot = slot;
-    request.detail.floppy.has_save_target = info->filename != NULL;
-    fuse_disk_drive_info_free( info );
+    request.detail.floppy.has_save_target = named;
     result = eject ? fuse_host_eject_disk( controller, slot, &request.id ) :
                      fuse_host_new_disk( controller, slot, &request.id );
   }
@@ -1587,14 +1603,12 @@ apply_adapter_edits( NSDictionary *edits )
   [self changeDisk:which filename:NULL eject:YES];
 }
 
--(void) diskSave:(int)which saveAs:(bool)saveas
+-(int) diskWrite:(int)which saveAs:(bool)saveas
 {
-  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
-
-  if( !drive || ![self canPerformPausedOperation] ) return;
-  fuse_disk_controller controller = drive->controller_index;
-  fuse_disk_drive_info *info = NULL;
-  if( fuse_host_copy_disk_drive_info( controller, which, &info ) != FUSE_HOST_OPERATION_OK ) return;
+  fuse_disk_drive_info *info;
+  if( ![self canPerformPausedOperation] || !copy_native_drive( which, &info ) || !info ) return 1;
+  fuse_disk_controller controller = info->controller;
+  int error = 1;
   if( info->loaded ) {
     NSString *path = info->filename ? @(info->filename) : nil;
     if( saveas || !info->filename ) {
@@ -1602,27 +1616,32 @@ apply_adapter_edits( NSDictionary *edits )
       path = [proxy_session chooseDiskPath:title types:cocoa_disk_save_types( controller )];
     }
     if( path && [self canPerformPausedOperation] &&
-        fuse_host_save_disk_file( controller, which, path.fileSystemRepresentation ) == FUSE_HOST_OPERATION_OK )
+        fuse_host_save_disk_file( controller, which, path.fileSystemRepresentation ) == FUSE_HOST_OPERATION_OK ) {
       [proxy_session diskSaved:path];
+      error = 0;
+    }
   }
   fuse_disk_drive_info_free( info );
+  return error;
 }
 
 -(void) diskFlip:(int)which side:(int)flip
 {
-  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
-
-  if( drive && [self canPerformPausedOperation] )
-    fuse_host_set_disk_flipped( drive->controller_index, which, flip );
+  fuse_disk_drive_info *info;
+  if( [self canPerformPausedOperation] && copy_native_drive( which, &info ) && info ) {
+    fuse_host_set_disk_flipped( info->controller, which, flip );
+    fuse_disk_drive_info_free( info );
+  }
   cocoa_invalidate_disk_menus();
 }
 
 -(void) diskWriteProtect:(int)which protect:(int)write
 {
-  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
-
-  if( drive && [self canPerformPausedOperation] )
-    fuse_host_set_disk_write_protected( drive->controller_index, which, write );
+  fuse_disk_drive_info *info;
+  if( [self canPerformPausedOperation] && copy_native_drive( which, &info ) && info ) {
+    fuse_host_set_disk_write_protected( info->controller, which, write );
+    fuse_disk_drive_info_free( info );
+  }
   cocoa_invalidate_disk_menus();
 }
 
@@ -2389,26 +2408,6 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
   int error = tape_write( path.fileSystemRepresentation );
   if( !error ) [proxy_session diskSaved:path];
   tapeDirty = YES;
-  return error;
-}
-
--(int) diskWrite:(int)which saveAs:(bool)saveas
-{
-  /* Legacy save-on-eject may already be inside a core operation. Keep the
-     drive and the write on this stack; only the chooser runs on AppKit. */
-  ui_media_drive_info_t *drive = cocoaui_find_disk_drive( which );
-  if( !drive || !drive->fdd || !drive->fdd->loaded ) return 1;
-  NSString *path = nil;
-  if( saveas || !drive->fdd->disk.filename ) {
-    NSString *title = [NSString stringWithFormat:@"Write %s As", drive->name];
-    fuse_emulation_pause();
-    path = [proxy_session chooseDiskPath:title types:cocoa_disk_save_types( drive->controller_index )];
-    fuse_emulation_unpause();
-    if( !path ) return 1;
-  }
-  int error = ui_media_drive_save_with_filename( drive, path.fileSystemRepresentation );
-  if( !error && drive->fdd->disk.filename )
-    [proxy_session diskSaved:@(drive->fdd->disk.filename)];
   return error;
 }
 
