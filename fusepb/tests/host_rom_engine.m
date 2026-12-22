@@ -842,6 +842,27 @@ check_storage( cocoa_startup_dispatch *dispatch, const char *device )
 - (void)drainInput;
 @end
 
+#if !COCOA_PINNED_SETTINGS
+/* The release exposes the physical half-rows but not the fork's key lookup.
+   Check the active-low matrix directly, excluding synthetic input. */
+static int
+keyboard_state( keyboard_key_name key )
+{
+  switch( key ) {
+  case KEYBOARD_Caps:   return !( keyboard_return_values[0] & 1 );
+  case KEYBOARD_a:      return !( keyboard_return_values[1] & 1 );
+  case KEYBOARD_s:      return !( keyboard_return_values[1] & 2 );
+  case KEYBOARD_q:      return !( keyboard_return_values[2] & 1 );
+  case KEYBOARD_r:      return !( keyboard_return_values[2] & 8 );
+  case KEYBOARD_1:      return !( keyboard_return_values[3] & 1 );
+  case KEYBOARD_5:      return !( keyboard_return_values[3] & 16 );
+  case KEYBOARD_Symbol: return !( keyboard_return_values[7] & 2 );
+  case KEYBOARD_b:      return !( keyboard_return_values[7] & 16 );
+  default: assert( 0 ); return 0;
+  }
+}
+#endif
+
 static void
 check_keyboard( Emulator *worker )
 {
@@ -877,6 +898,20 @@ check_keyboard( Emulator *worker )
   [worker flagsChanged:0];
   [worker keyChange:43 character:',' type:INPUT_EVENT_KEYRELEASE];
   assert( !keyboard_state( KEYBOARD_r ) && !keyboard_state( KEYBOARD_Symbol ) );
+  /* Use an unmapped hardware code to exercise character fallback without
+     changing the physical number-row mapping on shifted key presses. */
+  static const struct { unichar symbol; int row, bit; } symbols[] = {
+    { '@', 3, 2 }, { '%', 3, 16 }, { '^', 6, 16 }, { '&', 4, 16 },
+    { '(', 4, 4 }, { '_', 4, 1 }, { '"', 5, 1 }, { '>', 2, 16 }, { '?', 0, 8 }
+  };
+  for( size_t i = 0; i < sizeof( symbols ) / sizeof( symbols[0] ); i++ ) {
+    [worker keyChange:44 character:symbols[i].symbol type:INPUT_EVENT_KEYPRESS];
+    assert( keyboard_state( KEYBOARD_Symbol ) );
+    assert( !( keyboard_return_values[symbols[i].row] & symbols[i].bit ) );
+    [worker keyChange:44 character:0 type:INPUT_EVENT_KEYRELEASE];
+    assert( !keyboard_state( KEYBOARD_Symbol ) );
+    assert( keyboard_return_values[symbols[i].row] & symbols[i].bit );
+  }
   [worker keyChange:123 character:NSLeftArrowFunctionKey type:INPUT_EVENT_KEYPRESS];
   assert( keyboard_state( KEYBOARD_5 ) && keyboard_state( KEYBOARD_Caps ) );
   [worker flagsChanged:NSEventModifierFlagCommand];
@@ -892,8 +927,13 @@ check_keyboard( Emulator *worker )
   int up = settings_current.joystick_keyboard_up;
   libspectrum_byte attached;
   settings_current.joystick_1_output = settings_current.joystick_keyboard_output = JOYSTICK_TYPE_KEMPSTON;
-  settings_current.joystick_keyboard_up = INPUT_KEY_q;
+  settings_current.joystick_keyboard_up = INPUT_KEY_question;
   cocoa_set_keyboard_joystick( 1 );
+  [worker keyChange:44 character:'?' type:INPUT_EVENT_KEYPRESS];
+  assert( joystick_kempston_read( 0, &attached ) == 8 && !keyboard_state( KEYBOARD_Symbol ) );
+  [worker keyChange:44 character:0 type:INPUT_EVENT_KEYRELEASE];
+  assert( !joystick_kempston_read( 0, &attached ) );
+  settings_current.joystick_keyboard_up = INPUT_KEY_q;
   assert( fuse_host_joystick_event( FUSE_HOST_JOYSTICK_1, FUSE_HOST_JOYSTICK_FIRE, 1 ) == FUSE_HOST_OPERATION_OK );
   [worker keyChange:12 character:'q' type:INPUT_EVENT_KEYPRESS];
   assert( !keyboard_state( KEYBOARD_q ) && joystick_kempston_read( 0, &attached ) == 0x18 );

@@ -2387,7 +2387,8 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
     if( settings_current.recreated_spectrum )
       key = [self otherKeysymsRemap:code inHash:recreated_keysyms_hash];
     else if( !character ) return FUSE_HOST_OPERATION_OK;
-    if( !key ) key = keysyms_remap( code );
+    /* Zero is the Mac A key, but terminates the released Fuse table. */
+    if( !key ) key = code ? keysyms_remap( code ) : INPUT_KEY_a;
     if( !key && character ) key = [self otherKeysymsRemap:character inHash:unicode_keysyms_hash];
     if( !key ) return FUSE_HOST_OPERATION_OK;
   }

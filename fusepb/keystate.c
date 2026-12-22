@@ -28,10 +28,48 @@
 #include <config.h>
 
 #include "keystate.h"
-#include "settings.h"
+#include "fuse-joystick.h"
+#include "keyboard.h"
+#include <settings.h>
 
 static input_key current_special;
 static int normal_count;
+
+/* Some native punctuation has no Spectrum translation in Fuse 1.10.2.
+   Prefer the core mapping whenever present, including keyboard joystick
+   bindings. The worker scopes disabled joystick input to TYPE_NONE. */
+static fuse_host_operation_result
+special_event( input_key key, int pressed )
+{
+  fuse_host_key target;
+  fuse_host_operation_result result;
+
+  switch( key ) {
+  case INPUT_KEY_at:          target = FUSE_HOST_KEY_2; break;
+  case INPUT_KEY_percent:     target = FUSE_HOST_KEY_5; break;
+  case INPUT_KEY_asciicircum: target = FUSE_HOST_KEY_H; break;
+  case INPUT_KEY_ampersand:   target = FUSE_HOST_KEY_6; break;
+  case INPUT_KEY_parenleft:   target = FUSE_HOST_KEY_8; break;
+  case INPUT_KEY_underscore:  target = FUSE_HOST_KEY_0; break;
+  case INPUT_KEY_quotedbl:    target = FUSE_HOST_KEY_P; break;
+  case INPUT_KEY_greater:     target = FUSE_HOST_KEY_T; break;
+  case INPUT_KEY_question:    target = FUSE_HOST_KEY_C; break;
+  default: return fuse_host_keyboard_event( key, pressed );
+  }
+
+  if( keyboard_get_spectrum_keys( key ) ||
+      ( settings_current.joystick_keyboard_output != JOYSTICK_TYPE_NONE &&
+        ( key == settings_current.joystick_keyboard_up ||
+          key == settings_current.joystick_keyboard_down ||
+          key == settings_current.joystick_keyboard_left ||
+          key == settings_current.joystick_keyboard_right ||
+          key == settings_current.joystick_keyboard_fire ) ) )
+    return fuse_host_keyboard_event( key, pressed );
+
+  result = fuse_host_spectrum_key_event( target, pressed );
+  if( result != FUSE_HOST_OPERATION_OK ) return result;
+  return fuse_host_spectrum_key_event( FUSE_HOST_KEY_SYMBOL, pressed );
+}
 
 /* Recreated key-down packets encode both edges. For ordinary typing keep
    Cocoa's exclusive composite-key policy. Commit state only after admission;
@@ -48,7 +86,7 @@ process_keyevent( enum events event, input_key keysym )
   switch( event ) {
   case PRESS_NORMAL:
     /* As before, the first normal press during a special cancels it. */
-    result = current_special ? fuse_host_keyboard_event( current_special, 0 ) :
+    result = current_special ? special_event( current_special, 0 ) :
                                fuse_host_keyboard_event( keysym, 1 );
     if( result == FUSE_HOST_OPERATION_OK ) {
       current_special = INPUT_KEY_NONE;
@@ -63,19 +101,19 @@ process_keyevent( enum events event, input_key keysym )
   case PRESS_SPECIAL:
     if( normal_count ) break;
     if( current_special ) {
-      result = fuse_host_keyboard_event( current_special, 0 );
+      result = special_event( current_special, 0 );
     } else {
       result = fuse_host_spectrum_key_event( FUSE_HOST_KEY_CAPS, 0 );
       if( result == FUSE_HOST_OPERATION_OK )
         result = fuse_host_spectrum_key_event( FUSE_HOST_KEY_SYMBOL, 0 );
     }
     if( result != FUSE_HOST_OPERATION_OK ) return result;
-    result = fuse_host_keyboard_event( keysym, 1 );
+    result = special_event( keysym, 1 );
     if( result == FUSE_HOST_OPERATION_OK ) current_special = keysym;
     return result;
   case RELEASE_SPECIAL:
     if( current_special != keysym ) break;
-    result = fuse_host_keyboard_event( keysym, 0 );
+    result = special_event( keysym, 0 );
     if( result == FUSE_HOST_OPERATION_OK ) current_special = INPUT_KEY_NONE;
     return result;
   default:

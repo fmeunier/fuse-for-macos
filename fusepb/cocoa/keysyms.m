@@ -28,6 +28,7 @@
 
 #include "input.h"
 #include "keyboard.h"
+#include "settings_cocoa.h"
 
 /* Map ADC keyboard scancode to Fuse input layer keysym for Spectrum
    virtual keyboard */
@@ -75,7 +76,6 @@ keysyms_map_t keysyms_map[] = {
   { 34,         INPUT_KEY_i          },
   { 31,         INPUT_KEY_o          },
   { 35,         INPUT_KEY_p          },
-  { 0,          INPUT_KEY_a          },
   { 1,          INPUT_KEY_s          },
   { 2,          INPUT_KEY_d          },
   { 3,          INPUT_KEY_f          },
@@ -93,7 +93,12 @@ keysyms_map_t keysyms_map[] = {
   { 46,         INPUT_KEY_m          },
   { 49,         INPUT_KEY_space      },
 
-  { 0xff, 0 }			/* End marker: DO NOT MOVE! */
+  /* Mac keycode zero (A) is handled before lookup in Emulator. */
+#if COCOA_PINNED_SETTINGS
+  { 0xff, 0 }
+#else
+  { 0, 0 }
+#endif
 
 };
 
