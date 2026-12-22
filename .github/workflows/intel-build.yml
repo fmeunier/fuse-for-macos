@@ -55,9 +55,8 @@ jobs:
           echo "$(brew --prefix ruby)/bin" >> "$GITHUB_PATH"
           ruby -e 'puts Gem.bindir' >> "$GITHUB_PATH"
 
-      - name: Generate, build and run native Quick Look tests
+      - name: Build Fuse and run native Quick Look tests
         run: |
-          make -C fusepb
           common=(
             -project fusepb/Fuse.xcodeproj
             -derivedDataPath "$INTEL_ROOT/DerivedData"
@@ -85,9 +84,11 @@ jobs:
 
       - name: Run standalone Z80 core tests natively
         run: |
+          # Use the Fuse target's Deployment outputs, not the Development test bundle.
+          generated="$INTEL_ROOT/objects/Fuse.build/Deployment/Fuse.build/DerivedSources/generated"
           deps="$INTEL_ROOT/objects/Fuse.build/DerivedSources/deps"
           xcrun clang -arch x86_64 -mmacosx-version-min=14.4 -DCORETEST -Wl,-dead_strip \
-            -Ifusepb -Ifuse -Ifuse/z80 \
+            -I"$generated" -Ifusepb -Ifuse -Ifuse/z80 \
             -I"$deps/libspectrum-prefix/include" \
             -I"$deps/libgcrypt-prefix/include" -I"$deps/libgpg-error-prefix/include" \
             fuse/z80/coretest.c fuse/z80/z80.c fuse/z80/z80_ops.c \

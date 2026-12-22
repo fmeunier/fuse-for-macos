@@ -17,7 +17,7 @@
 #include "fuse-engine.h"
 #include "keyboard.h"
 #include "CocoaJoystick.h"
-#include "ui/cocoa/SDL_joystick/SDL_sysjoystick.h"
+#include "cocoa/SDL_joystick/SDL_sysjoystick.h"
 #include "fuse-host-memory.h"
 #include "fuse-host-media.h"
 #include "HostLaunchFiles.h"
@@ -846,8 +846,9 @@ check_keyboard( Emulator *worker )
 {
   int recreated = settings_current.recreated_spectrum;
   int shifted = settings_current.keyboard_arrows_shifted;
-  int joy = settings_current.joy_keyboard;
-  settings_current.recreated_spectrum = settings_current.joy_keyboard = 0;
+  int joy = cocoa_adapter.joy_keyboard;
+  settings_current.recreated_spectrum = 0;
+  cocoa_set_keyboard_joystick( 0 );
   settings_current.keyboard_arrows_shifted = 1;
   [worker keyboardReleaseAll];
 
@@ -891,7 +892,7 @@ check_keyboard( Emulator *worker )
   libspectrum_byte attached;
   settings_current.joystick_1_output = settings_current.joystick_keyboard_output = JOYSTICK_TYPE_KEMPSTON;
   settings_current.joystick_keyboard_up = INPUT_KEY_q;
-  settings_current.joy_keyboard = 1;
+  cocoa_set_keyboard_joystick( 1 );
   assert( fuse_host_joystick_event( FUSE_HOST_JOYSTICK_1, FUSE_HOST_JOYSTICK_FIRE, 1 ) == FUSE_HOST_OPERATION_OK );
   [worker keyChange:12 character:'q' type:INPUT_EVENT_KEYPRESS];
   assert( !keyboard_state( KEYBOARD_q ) && joystick_kempston_read( 0, &attached ) == 0x18 );
@@ -900,7 +901,11 @@ check_keyboard( Emulator *worker )
   [worker flagsChanged:0];
   [worker keyboardReleaseAll];
   assert( !joystick_kempston_read( 0, &attached ) );
-  settings_current.joy_keyboard = 0;
+  cocoa_set_keyboard_joystick( 0 );
+  [worker keyChange:12 character:'q' type:INPUT_EVENT_KEYPRESS];
+  assert( keyboard_state( KEYBOARD_q ) && !joystick_kempston_read( 0, &attached ) );
+  [worker keyChange:12 character:'q' type:INPUT_EVENT_KEYRELEASE];
+  assert( settings_current.joystick_keyboard_output == JOYSTICK_TYPE_KEMPSTON );
   settings_current.joystick_keyboard_up = up;
   settings_current.joystick_1_output = slot;
   settings_current.joystick_keyboard_output = output;
@@ -946,7 +951,7 @@ check_keyboard( Emulator *worker )
   [worker keyboardReleaseAll];
   settings_current.recreated_spectrum = recreated;
   settings_current.keyboard_arrows_shifted = shifted;
-  settings_current.joy_keyboard = joy;
+  cocoa_set_keyboard_joystick( joy );
   fprintf( stderr, "worker keyboard: normal, composite, shortcuts, BUSY and Recreated passed\n" );
 }
 
@@ -996,6 +1001,7 @@ check_gamepads( Emulator *worker )
 {
   /* Keep the same owned strings. This probe changes only numeric bindings. */
   settings_info saved = settings_current;
+  int savedKeyboard = cocoa_adapter.joy_keyboard;
   cocoa_pad_sample pads[2] = { 0 };
   libspectrum_byte attached;
   /* Exercise the real SDL getters with synthetic device state. */
@@ -1011,7 +1017,7 @@ check_gamepads( Emulator *worker )
   assert( !sample.x && !sample.y && !sample.buttons );
   [worker keyboardReleaseAll];
   settings_current.recreated_spectrum = 0;
-  settings_current.joy_keyboard = 1;
+  cocoa_set_keyboard_joystick( 1 );
   settings_current.joystick_keyboard_up = INPUT_KEY_q;
   settings_current.joystick_keyboard_output = JOYSTICK_TYPE_KEMPSTON;
   settings_current.joystick_1_output = settings_current.joystick_2_output = JOYSTICK_TYPE_KEMPSTON;
@@ -1084,7 +1090,7 @@ check_gamepads( Emulator *worker )
   cocoa_joystick_clear();
   assert( !joystick_timex_read( 0, 0 ) && joystick_fuller_read( 0, &attached ) == 0xff );
   settings_current.recreated_spectrum = saved.recreated_spectrum;
-  settings_current.joy_keyboard = saved.joy_keyboard;
+  cocoa_set_keyboard_joystick( savedKeyboard );
   settings_current.joystick_keyboard_up = saved.joystick_keyboard_up;
   settings_current.joystick_keyboard_output = saved.joystick_keyboard_output;
   settings_current.joystick_1_output = saved.joystick_1_output;
@@ -1153,7 +1159,7 @@ check_keyboard_modes( Emulator *worker )
   [worker keyChange:0 character:'a' type:INPUT_EVENT_KEYPRESS];
   assert( keyboard_state( KEYBOARD_a ) );
   [worker toggleKeyboardOption:@"keyboard"];
-  assert( !keyboard_state( KEYBOARD_a ) && settings_current.joy_keyboard != [before[@"keyboard"] boolValue] );
+  assert( !keyboard_state( KEYBOARD_a ) && cocoa_adapter.joy_keyboard != [before[@"keyboard"] boolValue] );
   [worker toggleKeyboardOption:@"keyboard"];
   assert( ![worker toggleKeyboardOption:@"machine"] && [[worker settingsSnapshot] isEqual:before] );
   [worker nmi];
@@ -1614,6 +1620,7 @@ probe_host_rom_init( int argc, char **argv )
   }];
   provider = cocoa_host_rom_provider( resource_path.fileSystemRepresentation, inbox );
   settings_defaults( &native );
+  native.autosave_settings = 1;
   dispatch_sync( dispatch_get_main_queue(), ^{
     assert( !cocoa_read_preferences( &native, NSUserDefaults.standardUserDefaults ) );
   });
@@ -1652,7 +1659,7 @@ probe_host_rom_init( int argc, char **argv )
     assert( native.record_file && !strcmp( native.record_file, getenv( "FUSE_TEST_RECORDING" ) ) );
   }
   if( custom || !strcmp( mode, "bad-size" ) )
-    settings_set_string( &native.rom_48_0, getenv( "FUSE_ROM_OVERRIDE" ) );
+    settings_set_string( settings_get_rom_setting( &native, 1, 0 ), getenv( "FUSE_ROM_OVERRIDE" ) );
   if( missing || optional ) {
     /* Negative controls: prove why preflight must precede preparation. */
     assert( !cocoa_copy_rom_settings( &host, &native, 1 ) );
@@ -1676,6 +1683,7 @@ probe_host_rom_init( int argc, char **argv )
   if( startup ) assert( native.snapshot && native.record_file && !host.snapshot && !host.record_file );
   if( invalid ) settings_set_string( &host.start_machine, "probe-unknown" );
   assert( !inbox.count );
+  cocoa_prepare_typist( &host, &cocoa_adapter );
   fuse_init_result result = cocoa_prepare_host( &host, &resources, inbox );
   assert( ui_mouse_present == ( result == FUSE_INIT_READY ) );
   if( result == FUSE_INIT_FAILED ) {
@@ -1703,7 +1711,7 @@ probe_host_rom_init( int argc, char **argv )
     fuse_host_free_settings( copy );
     assert( restored.autosave_settings == autosave && restored.emulation_speed == 117 );
     assert( !restored.debugger_command );
-    assert( !strcmp( restored.rom_48_0, native.rom_48_0 ) );
+    assert( !strcmp( *settings_get_rom_setting( &restored, 1, 0 ), *settings_get_rom_setting( &native, 1, 0 ) ) );
     assert( !strcmp( restored.start_machine, "48" ) && !!restored.interface1 == ( mdr || endpoints ) );
     if( endpoints ) check_endpoints( &dispatch, !strcmp( mode, "endpoints-missing" ) );
     if( !strncmp( mode, "mdr", 3 ) ) check_microdrives( &dispatch, mode );
@@ -1748,6 +1756,22 @@ probe_host_rom_init( int argc, char **argv )
       check_mouse( worker );
       NSDictionary *opening = [worker settingsSnapshot];
       assert( [opening[@"rom480"] isEqual:@"48.rom"] );
+      /* Disabled is projected to Cocoa, never submitted as a host mode.
+         Re-enabling must restore either value of the independent switch. */
+      for( NSNumber *requested in @[ @NO, @YES ] ) {
+        NSDictionary *disabled = [worker submitSettings:@{ @"phantomtypistmode": @"Disabled",
+                                                          @"autoload": requested }];
+        assert( [disabled[@"result"] intValue] == FUSE_HOST_OPERATION_OK );
+        assert( [disabled[@"values"][@"phantomtypistmode"] isEqual:@"Disabled"] );
+        assert( !settings_current.auto_load && !strcmp( settings_current.phantom_typist_mode, "Auto" ) );
+        assert( [[worker settingsSnapshot][@"autoload"] isEqual:requested] );
+        NSDictionary *enabled = [worker submitSettings:@{ @"phantomtypistmode": @"Keyword" }];
+        assert( [enabled[@"values"][@"phantomtypistmode"] isEqual:@"Keyword"] );
+        assert( settings_current.auto_load == requested.boolValue );
+      }
+      [worker submitSettings:@{ @"phantomtypistmode": opening[@"phantomtypistmode"],
+                                @"autoload": opening[@"autoload"] }];
+      assert( [[worker settingsSnapshot] isEqual:opening] );
       assert( fuse_host_copy_memory( 0x3fff, 1, &original ) == FUSE_HOST_OPERATION_OK );
       NSDictionary *reply = [worker submitSettings:@{ @"rom480": override }];
       assert( [reply[@"result"] intValue] == FUSE_HOST_OPERATION_OK );

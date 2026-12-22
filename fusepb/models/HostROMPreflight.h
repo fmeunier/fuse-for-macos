@@ -55,9 +55,10 @@ cocoa_check_optional_roms( cocoa_rom_provider *provider, settings_info *host,
                  !strcmp( id, "48_ntsc" ) || !strcmp( id, "2048" );
   int family128 = !strcmp( id, "128" ) || !strcmp( id, "plus2" ) || !strcmp( id, "se" );
 
-#define CHECK_BANK( option ) \
+#define CHECK_BANK( option ) CHECK_ROM( option, host->rom_##option )
+#define CHECK_ROM( option, path ) \
   do { \
-    if( host->option && !cocoa_rom_available( provider, host->rom_##option ) ) { \
+    if( host->option && !cocoa_rom_available( provider, path ) ) { \
       host->option = 0; \
       [disabled addObject:@#option]; \
     } \
@@ -66,7 +67,8 @@ cocoa_check_optional_roms( cocoa_rom_provider *provider, settings_info *host,
   if( strcmp( id, "2048" ) ) CHECK_BANK( speccyboot );
   if( family48 || family128 ) {
     CHECK_BANK( beta128 );
-    CHECK_BANK( interface1 );
+    /* Peripheral slot zero is Interface 1 in both settings layouts. */
+    CHECK_ROM( interface1, *settings_get_rom_setting( host, 0, 1 ) );
     CHECK_BANK( multiface128 );
     CHECK_BANK( opus );
     CHECK_BANK( plusd );
@@ -81,6 +83,7 @@ cocoa_check_optional_roms( cocoa_rom_provider *provider, settings_info *host,
   }
   if( !strcmp( id, "plus2a" ) || !strcmp( id, "plus3" ) || !strcmp( id, "plus3e" ) )
     CHECK_BANK( multiface3 );
+#undef CHECK_ROM
 #undef CHECK_BANK
 }
 

@@ -7,6 +7,7 @@ import tempfile
 
 PB = Path(__file__).resolve().parents[1]
 FUSE = PB.parent / 'fuse'
+GENERATED = PB / 'build/Fuse.build/Deployment/Fuse.build/DerivedSources/generated'
 TAG = 'fuse-1.10.2'
 
 
@@ -26,7 +27,7 @@ def main():
       if tagged != (FUSE / script).read_bytes():
         raise RuntimeError(f'{script} differs from {TAG}')
       generated = subprocess.check_output(['perl', '-Iperl', script, schema, *args], cwd=FUSE)
-      if generated != (PB / target).read_bytes():
+      if generated != (GENERATED / target).read_bytes():
         raise RuntimeError(f'{target} does not match the released generator output')
 
   # Bulk preparation rejects startup requests even for empty strings.
@@ -41,7 +42,7 @@ def main():
   print(f'settings-startup: {len(fields)} action fields match release and local bulk validators')
 
   native = generate('--native', 'settings.dat').decode()
-  if native != (PB / 'settings.m').read_text():
+  if native != (GENERATED / 'settings.m').read_text():
     raise RuntimeError('Deployment native settings generation is stale')
   # Bindings in both hosting views and the nested joystick editor must have
   # draft values, without seeding launch files or unrelated app preferences.
@@ -58,12 +59,12 @@ def main():
   if forbidden:
     raise RuntimeError(f'Unexpected Settings draft mappings: {sorted(forbidden)}')
   print(f'settings-draft: {len(bindings)} AppStorage and {len(joystick)} joystick keys covered')
-  core = (PB / 'settings_core.inc').read_text()
+  core = (GENERATED / 'settings_core.inc').read_text()
   # Check the macOS launch surface, excluding the automation-only build.
   for pattern in (r'^    \{ +"(?!automation-).*$', r'^    case .*: settings.*$',
                   r'getopt_long\( argc, argv, "(.*?)"'):
     expected = re.findall(pattern, core, re.MULTILINE)
-    if not expected or expected != re.findall(pattern, native, re.MULTILINE):
+    if not expected or expected != re.findall(pattern, native.replace('cocoa_adapter.', 'settings->'), re.MULTILINE):
       raise RuntimeError(f'Launch mapping differs: {pattern}')
   # The released validator masks allowed fields before its final comparison.
   # Selection requires separate authorization; the other three are legacy-only.

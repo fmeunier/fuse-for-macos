@@ -93,8 +93,13 @@ cocoa_host_preference_values( const settings_info *host )
 {
   settings_info native = { 0 };
   NSDictionary *values = nil;
-  if( !cocoa_copy_rom_settings( &native, host, 0 ) )
-    values = cocoa_preference_values( &native );
+  if( !cocoa_copy_rom_settings( &native, host, 0 ) ) {
+    if( cocoa_adapter.typist_disabled ) {
+      native.auto_load = cocoa_adapter.requested_auto_load;
+      settings_set_string( &native.phantom_typist_mode, "Disabled" );
+    }
+    values = cocoa_project_preferences( &native, &cocoa_adapter );
+  }
   settings_free( &native );
   return values;
 }
@@ -106,6 +111,14 @@ cocoa_merge_host_values( settings_info *host, NSDictionary *edits )
   int error = cocoa_copy_rom_settings( &native, host, 0 );
   if( !error ) {
     cocoa_merge_runtime_values( &native, edits );
+    if( edits[@"phantomtypistmode"] || edits[@"autoload"] ) {
+      cocoa_native_settings proposed = { 0 };
+      if( cocoa_adapter.typist_disabled ) {
+        if( !edits[@"autoload"] ) native.auto_load = cocoa_adapter.requested_auto_load;
+        if( !edits[@"phantomtypistmode"] ) settings_set_string( &native.phantom_typist_mode, "Disabled" );
+      }
+      cocoa_prepare_typist( &native, &proposed );
+    }
     error = cocoa_copy_rom_settings( host, &native, 1 );
   }
   settings_free( &native );

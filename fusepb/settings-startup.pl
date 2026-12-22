@@ -4,17 +4,16 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 use strict;
 use warnings;
+use FindBin qw($Bin);
+use lib $Bin;
+use CocoaSettings;
 
 # Keep the existing macOS launch overrides for native tests and legacy startup.
 # Use the schema for both the getopt table and the destination of each value.
 # Do not pull in the legacy filesystem codec or its configuration search path.
 my %fields;
-while( <> ) {
-  next if /^\s*(?:#|$)/;
-  chomp;
-  my ( $name, $type, $default, $convert, $short, $option ) = split /\s*,\s*/;
-  next if $name eq 'recent_snapshots';
-  $option ||= $name =~ s/_/-/gr;
+for my $row ( CocoaSettings::fields( $ARGV[0] ) ) {
+  my ( $name, $type, $default, $convert, $short, $option ) = @$row;
   $fields{$name} = [ $type, $short, $option ];
 }
 
@@ -28,7 +27,7 @@ print <<'CODE';
 #import "CAMachines.h"
 
 #include "machine.h"
-#include "options.h"
+#include <options.h>
 #include "settings_cocoa.h"
 
 /* One invocation per launch. Apply arguments to a caller-owned record after
@@ -45,10 +44,11 @@ my $next = 256;
 my @cases;
 for my $name ( sort keys %fields ) {
   my ( $type, $short, $option ) = @{$fields{$name}};
+  my $field = CocoaSettings::native( $name ) ? "cocoa_adapter.$name" : "settings->$name";
   if( $type eq 'boolean' ) {
     print <<"CODE";
-    {    "$option", 0, &(settings->$name), 1 },
-    { "no-$option", 0, &(settings->$name), 0 },
+    {    "$option", 0, &($field), 1 },
+    { "no-$option", 0, &($field), 0 },
 CODE
     next;
   }
@@ -56,8 +56,8 @@ CODE
   next if $type eq 'null';
   die "Unsupported launch field: $name\n" unless $type eq 'string' || $type eq 'numeric';
   print "    { \"$option\", 1, NULL, $short },\n";
-  my $assign = $type eq 'string' ? "settings_set_string( &settings->$name, optarg )"
-                                 : "settings->$name = atoi( optarg )";
+  my $assign = $type eq 'string' ? "settings_set_string( &$field, optarg )"
+                                 : "$field = atoi( optarg )";
   push @cases, "    case $short: $assign; break;\n";
 }
 print <<'CODE';
@@ -89,6 +89,7 @@ settings_init( int *first_arg, int argc, char **argv )
 {
   int error, explicit_machine;
   settings_init_defaults();
+  settings_current.autosave_settings = 1;
   error = read_config_file( &settings_current );
   if( error ) return error;
   *first_arg = cocoa_parse_launch_options( &settings_current, argc, argv, &explicit_machine );
@@ -101,6 +102,7 @@ settings_end( int save )
   if( save && settings_current_is_owned() && settings_current.autosave_settings )
     settings_write_config( &settings_current );
   settings_dispose_current();
+  cocoa_clear_native_settings( &cocoa_adapter );
 }
 
 CODE

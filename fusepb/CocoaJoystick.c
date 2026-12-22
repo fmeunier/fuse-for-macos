@@ -25,8 +25,9 @@
 #include "fuse-host-input.h"
 #include "keyboard.h"
 #include "peripherals/joystick.h"
-#include "settings.h"
-#include "ui/cocoa/SDL_joystick/SDL_joystick.h"
+#include <settings.h>
+#include <settings_cocoa.h>
+#include "cocoa/SDL_joystick/SDL_joystick.h"
 #include "ui/ui.h"
 #include "ui/uijoystick.h"
 
@@ -204,7 +205,7 @@ cocoa_joystick_apply( const cocoa_pad_sample pads[2] )
 int
 ui_joystick_init( void )
 {
-  int i, count, numbers[2] = { settings_current.joy1_number, settings_current.joy2_number };
+  int i, count, numbers[2] = { cocoa_adapter.joy1_number, cocoa_adapter.joy2_number };
   if( SDL_JoystickInit() ) {
     ui_error( UI_ERROR_ERROR, "failed to initialise joystick subsystem" );
     return 0;
@@ -238,8 +239,8 @@ ui_joystick_poll( void )
   cocoa_pad_sample pads[2];
   if( !devices[0] && !devices[1] ) return;
   SDL_JoystickUpdate();
-  pads[0] = cocoa_joystick_sample( devices[0], settings_current.joy1_xaxis, settings_current.joy1_yaxis );
-  pads[1] = cocoa_joystick_sample( devices[1], settings_current.joy2_xaxis, settings_current.joy2_yaxis );
+  pads[0] = cocoa_joystick_sample( devices[0], cocoa_adapter.joy1_xaxis, cocoa_adapter.joy1_yaxis );
+  pads[1] = cocoa_joystick_sample( devices[1], cocoa_adapter.joy2_xaxis, cocoa_adapter.joy2_yaxis );
   cocoa_joystick_apply( pads );
 }
 

@@ -1,48 +1,84 @@
 UPSTREAM_ROOT ?= ../fuse
-COCOA_ROOT ?= ../fusepb
 PERL_ROOT = $(UPSTREAM_ROOT)/perl
 UI_ROOT = $(UPSTREAM_ROOT)/ui
 Z80_ROOT = $(UPSTREAM_ROOT)/z80
 
-all: settings.h settings_core.inc settings.m \
-$(Z80_ROOT)/opcodes_base.c $(Z80_ROOT)/z80_cb.c $(Z80_ROOT)/z80_ddfd.c $(Z80_ROOT)/z80_ddfdcb.c \
-$(Z80_ROOT)/z80_ed.c settings_cocoa.h options.h options_cocoa.h options.m
+.PHONY: all core-generated options-generated settings-generated
+all: core-generated options-generated settings-generated
 
-settings_cocoa.h: $(UPSTREAM_ROOT)/settings.dat settings-cocoa-header.pl
-	cd $(UPSTREAM_ROOT) && perl -Iperl $(COCOA_ROOT)/settings-cocoa-header.pl settings.dat > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@
+# Xcode owns these outputs. Tests supply an isolated temporary directory.
+ifeq ($(strip $(CORE_GEN_DIR)),)
+core-generated options-generated settings-generated:
+	$(error CORE_GEN_DIR is required; build the Fuse scheme or run make fuse from the repository root)
+else
+# Escape spaces in make target names, not in the shell's quoted paths.
+empty :=
+space := $(empty) $(empty)
+GEN_PATH = $(subst $(space),\$(space),$(CORE_GEN_DIR))
+Z80_DIR = $(GEN_PATH)/z80
+DEBUGGER_DIR = $(GEN_PATH)/debugger
+Z80_FILES = opcodes_base.c z80_cb.c z80_ddfd.c z80_ddfdcb.c z80_ed.c
+Z80_OUTPUTS = $(addprefix $(Z80_DIR)/,$(Z80_FILES))
+DEBUGGER_OUTPUTS = $(addprefix $(DEBUGGER_DIR)/,commandl.c commandy.c commandy.h commandy.tab.h)
 
-settings.h: Makefile settings-cocoa.pl $(UPSTREAM_ROOT)/settings.dat $(UPSTREAM_ROOT)/settings-header.pl
-	cd $(UPSTREAM_ROOT) && perl $(COCOA_ROOT)/settings-cocoa.pl --header settings.dat > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@
+core-generated: $(Z80_OUTPUTS) $(DEBUGGER_OUTPUTS)
 
-settings_core.inc: Makefile settings-cocoa.pl $(UPSTREAM_ROOT)/settings.dat $(UPSTREAM_ROOT)/settings.pl $(UI_ROOT)/options.dat
-	cd $(UPSTREAM_ROOT) && perl $(COCOA_ROOT)/settings-cocoa.pl --core settings.dat ui/options.dat > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@
+$(GEN_PATH) $(Z80_DIR) $(DEBUGGER_DIR):
+	mkdir -p "$@"
 
-settings.m: Makefile settings-cocoa.pl settings-startup.pl settings-preferences.pl settings-cocoa-header.pl $(UPSTREAM_ROOT)/settings.dat $(UI_ROOT)/options.dat
-	cd $(UPSTREAM_ROOT) && perl $(COCOA_ROOT)/settings-cocoa.pl --native settings.dat ui/options.dat > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@
+SETTINGS_OUTPUTS = $(addprefix $(GEN_PATH)/,settings.h settings_core.inc settings.m settings_cocoa.h)
+settings-generated: $(SETTINGS_OUTPUTS)
 
-options_cocoa.h: $(PERL_ROOT)/cpp-perl.pl config.h $(UI_ROOT)/cocoa/options-cocoa-header.pl $(UI_ROOT)/options.dat $(PERL_ROOT)/Fuse.pm $(PERL_ROOT)/Fuse/Dialog.pm
-	cd $(UPSTREAM_ROOT) && perl perl/cpp-perl.pl $(COCOA_ROOT)/config.h ui/options.dat | perl -Iperl ui/cocoa/options-cocoa-header.pl - public > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@
+$(SETTINGS_OUTPUTS): Makefile CocoaSettings.pm settings-cocoa.pl $(UPSTREAM_ROOT)/settings.dat $(PERL_ROOT)/Fuse.pm | $(GEN_PATH)
+$(GEN_PATH)/settings.h: $(UPSTREAM_ROOT)/settings-header.pl
+	(cd $(UPSTREAM_ROOT) && perl "$(CURDIR)/settings-cocoa.pl" --header settings.dat) > "$@.tmp" && mv "$@.tmp" "$@"
 
-options.h: $(PERL_ROOT)/cpp-perl.pl config.h $(UI_ROOT)/cocoa/options-header.pl $(UI_ROOT)/options.dat $(PERL_ROOT)/Fuse.pm $(PERL_ROOT)/Fuse/Dialog.pm
-	cd $(UPSTREAM_ROOT) && perl perl/cpp-perl.pl $(COCOA_ROOT)/config.h ui/options.dat | perl -Iperl ui/cocoa/options-header.pl - public > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@
+$(GEN_PATH)/settings_core.inc: $(UPSTREAM_ROOT)/settings.pl $(UI_ROOT)/options.dat
+	(cd $(UPSTREAM_ROOT) && perl "$(CURDIR)/settings-cocoa.pl" --core settings.dat ui/options.dat) > "$@.tmp" && mv "$@.tmp" "$@"
 
-options.m: $(PERL_ROOT)/cpp-perl.pl config.h $(UI_ROOT)/cocoa/options.pl $(UI_ROOT)/options.dat $(PERL_ROOT)/Fuse.pm $(PERL_ROOT)/Fuse/Dialog.pm
-	cd $(UPSTREAM_ROOT) && perl perl/cpp-perl.pl $(COCOA_ROOT)/config.h ui/options.dat | perl -Iperl ui/cocoa/options.pl - > $(COCOA_ROOT)/$@.tmp && mv $(COCOA_ROOT)/$@.tmp $(COCOA_ROOT)/$@
+$(GEN_PATH)/settings.m: settings-startup.pl settings-preferences.pl settings-cocoa-header.pl $(UI_ROOT)/options.dat
+	(cd $(UPSTREAM_ROOT) && perl "$(CURDIR)/settings-cocoa.pl" --native settings.dat ui/options.dat) > "$@.tmp" && mv "$@.tmp" "$@"
 
-$(Z80_ROOT)/opcodes_base.c: $(Z80_ROOT)/opcodes_base.dat $(Z80_ROOT)/z80.pl
-	cd $(Z80_ROOT) && perl -I../perl z80.pl opcodes_base.dat > opcodes_base.c
+$(GEN_PATH)/settings_cocoa.h: settings-cocoa-header.pl
+	perl -I$(PERL_ROOT) settings-cocoa-header.pl $(UPSTREAM_ROOT)/settings.dat > "$@.tmp" && mv "$@.tmp" "$@"
 
-$(Z80_ROOT)/z80_cb.c: $(Z80_ROOT)/opcodes_cb.dat $(Z80_ROOT)/z80.pl
-	cd $(Z80_ROOT) && perl -I../perl z80.pl opcodes_cb.dat > z80_cb.c
+OPTIONS_OUTPUTS = $(addprefix $(GEN_PATH)/,options.h options_cocoa.h options.m)
+options-generated: $(OPTIONS_OUTPUTS)
 
-$(Z80_ROOT)/z80_ddfd.c: $(Z80_ROOT)/opcodes_ddfd.dat $(Z80_ROOT)/z80.pl
-	cd $(Z80_ROOT) && perl -I../perl z80.pl opcodes_ddfd.dat > z80_ddfd.c
+$(GEN_PATH)/options.dat: $(PERL_ROOT)/cpp-perl.pl config.h $(UI_ROOT)/options.dat Makefile | $(GEN_PATH)
+	perl $< config.h $(UI_ROOT)/options.dat > "$@.tmp" && mv "$@.tmp" "$@"
 
-$(Z80_ROOT)/z80_ddfdcb.c: $(Z80_ROOT)/opcodes_ddfdcb.dat $(Z80_ROOT)/z80.pl
-	cd $(Z80_ROOT) && perl -I../perl z80.pl opcodes_ddfdcb.dat > z80_ddfdcb.c
+$(GEN_PATH)/options.h: options-header.pl
+$(GEN_PATH)/options_cocoa.h: options-cocoa-header.pl
+$(GEN_PATH)/options.m: options.pl
+$(OPTIONS_OUTPUTS): $(GEN_PATH)/options.dat $(PERL_ROOT)/Fuse.pm $(PERL_ROOT)/Fuse/Dialog.pm Makefile
+	perl -I$(PERL_ROOT) $(filter options%.pl,$^) - $(if $(filter %.h,$@),public) < "$(CORE_GEN_DIR)/options.dat" > "$@.tmp" && mv "$@.tmp" "$@"
 
-$(Z80_ROOT)/z80_ed.c: $(Z80_ROOT)/opcodes_ed.dat $(Z80_ROOT)/z80.pl
-	cd $(Z80_ROOT) && perl -I../perl z80.pl opcodes_ed.dat > z80_ed.c
+$(Z80_DIR)/opcodes_base.c: $(Z80_ROOT)/opcodes_base.dat
+$(Z80_DIR)/z80_cb.c: $(Z80_ROOT)/opcodes_cb.dat
+$(Z80_DIR)/z80_ddfd.c: $(Z80_ROOT)/opcodes_ddfd.dat
+$(Z80_DIR)/z80_ddfdcb.c: $(Z80_ROOT)/opcodes_ddfdcb.dat
+$(Z80_DIR)/z80_ed.c: $(Z80_ROOT)/opcodes_ed.dat
 
-clean:
-	rm -f options.h options_cocoa.h options.m settings.h settings_core.inc settings.m $(Z80_ROOT)/opcodes_base.c $(Z80_ROOT)/z80_cb.c $(Z80_ROOT)/z80_ddfd.c $(Z80_ROOT)/z80_ddfdcb.c $(Z80_ROOT)/z80_ed.c settings_cocoa.h
+$(Z80_OUTPUTS): Makefile $(Z80_ROOT)/z80.pl $(PERL_ROOT)/Fuse.pm | $(Z80_DIR)
+	(cd $(Z80_ROOT) && perl -I../perl z80.pl $(notdir $(filter %.dat,$^))) > "$@.tmp" && mv "$@.tmp" "$@"
+
+.DELETE_ON_ERROR:
+
+# Apple's make 3.81 lacks grouped targets. Serialize the two outputs and
+# regenerate the pair if only the header was removed.
+PARSER = $(UPSTREAM_ROOT)/debugger/commandy.y
+GENERATE_PARSER = bison -d -o "$(CORE_GEN_DIR)/debugger/commandy.c" "$(PARSER)"
+$(DEBUGGER_DIR)/commandy.c: $(PARSER) Makefile | $(DEBUGGER_DIR)
+	$(GENERATE_PARSER)
+
+$(DEBUGGER_DIR)/commandy.h: | $(DEBUGGER_DIR)/commandy.c
+	test -f "$@" || $(GENERATE_PARSER)
+
+# The pinned lexer uses the Xcode spelling; the release uses debugger/commandy.h.
+$(DEBUGGER_DIR)/commandy.tab.h: $(DEBUGGER_DIR)/commandy.h
+	ln -sf commandy.h "$@"
+
+$(DEBUGGER_DIR)/commandl.c: $(UPSTREAM_ROOT)/debugger/commandl.l Makefile | $(DEBUGGER_DIR)
+	flex -o "$@" "$<"
+endif

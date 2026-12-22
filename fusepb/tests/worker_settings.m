@@ -78,10 +78,10 @@ probe_worker_settings( void )
   answering = &pending;
   settings_copy( &baseline, &settings_current );
   settings_copy( &edited, &baseline );
-  settings_set_string( &edited.rom_48_0, "/next-load.rom" );
+  settings_set_string( settings_get_rom_setting( &edited, 1, 0 ), "/next-load.rom" );
   out = worker_settings_submit( &pending, &baseline, &edited );
   assert( out.result == FUSE_HOST_OPERATION_OK && out.actual );
-  assert( !strcmp( out.actual->rom_48_0, "/next-load.rom" ) && !stops && !resets );
+  assert( !strcmp( *settings_get_rom_setting( out.actual, 1, 0 ), "/next-load.rom" ) && !stops && !resets );
   fuse_host_free_settings( out.actual );
   settings_replace( &baseline, &settings_current );
 

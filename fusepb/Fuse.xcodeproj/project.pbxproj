@@ -138,8 +138,8 @@
 		B61F465609121DF100C8096C /* spec16.c in Sources */ = {isa = PBXBuildFile; fileRef = B6EEA76F03CEF1D500FE73F2 /* spec16.c */; };
 		B61F465709121DF100C8096C /* pentagon.c in Sources */ = {isa = PBXBuildFile; fileRef = B66D5C9903CF1B0A00FE73F2 /* pentagon.c */; };
 		B61F465909121DF100C8096C /* command.c in Sources */ = {isa = PBXBuildFile; fileRef = B68CB2BD03DD91ED00A804BA /* command.c */; };
-		B61F465A09121DF100C8096C /* commandl.l in Sources */ = {isa = PBXBuildFile; fileRef = B68CB2BE03DD91ED00A804BA /* commandl.l */; };
-		B61F465B09121DF100C8096C /* commandy.y in Sources */ = {isa = PBXBuildFile; fileRef = B68CB2BF03DD91ED00A804BA /* commandy.y */; };
+		B61F465A09121DF100C8096C /* commandl.c in Sources */ = {isa = PBXBuildFile; fileRef = B70A001A09121DF100C8096C /* commandl.c */; };
+		B61F465B09121DF100C8096C /* commandy.c in Sources */ = {isa = PBXBuildFile; fileRef = B70A001B09121DF100C8096C /* commandy.c */; };
 		B61F465C09121DF100C8096C /* debugger.c in Sources */ = {isa = PBXBuildFile; fileRef = B68CB2C403DD920300A804BA /* debugger.c */; };
 		B61F465D09121DF100C8096C /* disassemble.c in Sources */ = {isa = PBXBuildFile; fileRef = B68CB2C603DD920300A804BA /* disassemble.c */; };
 		B61F466009121DF100C8096C /* DebuggerController.m in Sources */ = {isa = PBXBuildFile; fileRef = B632C6AF03E5368700A864FD /* DebuggerController.m */; };
@@ -651,9 +651,9 @@
 		B64BD1190FF6EF44000B82AE /* fuller.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = fuller.c; path = sound/fuller.c; sourceTree = "<group>"; };
 		B64BD11A0FF6EF44000B82AE /* fuller.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = fuller.h; path = sound/fuller.h; sourceTree = "<group>"; };
 		B64BD11D0FF6EF98000B82AE /* native.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = native.c; sourceTree = "<group>"; };
-		B64BD1280FF701AA000B82AE /* options.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = options.h; sourceTree = SOURCE_ROOT; };
-		B64BD1640FF8D284000B82AE /* options.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = options.m; sourceTree = SOURCE_ROOT; };
-		B64BD1780FF8E89B000B82AE /* options_cocoa.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = options_cocoa.h; sourceTree = SOURCE_ROOT; };
+		B64BD1280FF701AA000B82AE /* options.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = options.h; path = generated/options.h; sourceTree = DERIVED_FILE_DIR; };
+		B64BD1640FF8D284000B82AE /* options.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = options.m; path = generated/options.m; sourceTree = DERIVED_FILE_DIR; };
+		B64BD1780FF8E89B000B82AE /* options_cocoa.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = options_cocoa.h; path = generated/options_cocoa.h; sourceTree = DERIVED_FILE_DIR; };
 		B64E2A160A6534A3006863D9 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = /System/Library/Frameworks/Carbon.framework; sourceTree = "<absolute>"; };
 		B6501DF211AABD6800898AD1 /* blipbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = blipbuffer.c; path = sound/blipbuffer.c; sourceTree = "<group>"; };
 		B6501DF311AABD6800898AD1 /* blipbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = blipbuffer.h; path = sound/blipbuffer.h; sourceTree = "<group>"; };
@@ -737,6 +737,8 @@
 		B68C40C106749716009ED517 /* slt.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; name = slt.c; path = slt.c; sourceTree = "<group>"; };
 		B68C40C206749716009ED517 /* slt.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = slt.h; path = slt.h; sourceTree = "<group>"; };
 		B68CB2BD03DD91ED00A804BA /* command.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; name = command.c; path = command.c; sourceTree = "<group>"; };
+		B70A001A09121DF100C8096C /* commandl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = commandl.c; path = generated/debugger/commandl.c; sourceTree = DERIVED_FILE_DIR; };
+		B70A001B09121DF100C8096C /* commandy.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = commandy.c; path = generated/debugger/commandy.c; sourceTree = DERIVED_FILE_DIR; };
 		B68CB2BE03DD91ED00A804BA /* commandl.l */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.lex; name = commandl.l; path = commandl.l; sourceTree = "<group>"; };
 		B68CB2BF03DD91ED00A804BA /* commandy.y */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.yacc; name = commandy.y; path = commandy.y; sourceTree = "<group>"; };
 		B68CB2C303DD920300A804BA /* debugger_internals.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = debugger_internals.h; path = debugger_internals.h; sourceTree = "<group>"; };
@@ -949,7 +951,7 @@
 		F536B56503A0C275011517A0 /* utils.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; name = utils.c; path = utils.c; sourceTree = "<group>"; };
 		F541FB5E03B0B33401FF8235 /* scaler.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = scaler.h; path = scaler.h; sourceTree = "<group>"; };
 		2B8FDACE199481AF01381765 /* SettingsCore.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SettingsCore.c; sourceTree = SOURCE_ROOT; };
-		F54670EB03A3F3E70143EC2C /* settings.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = settings.m; sourceTree = SOURCE_ROOT; };
+		F54670EB03A3F3E70143EC2C /* settings.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; name = settings.m; path = generated/settings.m; sourceTree = DERIVED_FILE_DIR; };
 		F559854C0389212301A804BA /* 48.rom */ = {isa = PBXFileReference; lastKnownFileType = file; name = 48.rom; path = 48.rom; sourceTree = "<group>"; };
 		F559854D0389212301A804BA /* 128-0.rom */ = {isa = PBXFileReference; lastKnownFileType = file; name = "128-0.rom"; path = "128-0.rom"; sourceTree = "<group>"; };
 		F559854E0389212301A804BA /* 128-1.rom */ = {isa = PBXFileReference; lastKnownFileType = file; name = "128-1.rom"; path = "128-1.rom"; sourceTree = "<group>"; };
@@ -986,7 +988,7 @@
 		F55985F80389231E01A804BA /* scld.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = scld.h; sourceTree = "<group>"; };
 		F55985F90389231E01A804BA /* screenshot.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; name = screenshot.c; path = screenshot.c; sourceTree = "<group>"; };
 		F55985FA0389231E01A804BA /* screenshot.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = screenshot.h; path = screenshot.h; sourceTree = "<group>"; };
-		F55986070389233901A804BA /* settings.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = settings.h; sourceTree = SOURCE_ROOT; };
+		F55986070389233901A804BA /* settings.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = settings.h; path = generated/settings.h; sourceTree = DERIVED_FILE_DIR; };
 		F55986090389234A01A804BA /* snapshot.c */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.c; name = snapshot.c; path = snapshot.c; sourceTree = "<group>"; };
 		F559860A0389234A01A804BA /* snapshot.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = snapshot.h; path = snapshot.h; sourceTree = "<group>"; };
 		F559860C0389234A01A804BA /* sound.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; name = sound.h; path = sound.h; sourceTree = "<group>"; };
@@ -1119,6 +1121,7 @@
 		080E96DDFE201D6D7F000001 /* Classes */ = {
 			isa = PBXGroup;
 			children = (
+				B6CE7E8A0B28027000EB65B3 /* cocoa */,
 				B6B076AB0B59FE7400D4F95C /* Models */,
 				B6CE7FCF0B28FBEC00EB65B3 /* Views */,
 				B6DD457908134943008E9F7E /* Content Arrays */,
@@ -1471,6 +1474,8 @@
 				B68CB2BD03DD91ED00A804BA /* command.c */,
 				B68CB2BF03DD91ED00A804BA /* commandy.y */,
 				B68CB2BE03DD91ED00A804BA /* commandl.l */,
+				B70A001B09121DF100C8096C /* commandy.c */,
+				B70A001A09121DF100C8096C /* commandl.c */,
 				B68CB2C303DD920300A804BA /* debugger_internals.h */,
 				B68CB2C403DD920300A804BA /* debugger.c */,
 				B68CB2C503DD920300A804BA /* debugger.h */,
@@ -1599,7 +1604,7 @@
 				B64BD1640FF8D284000B82AE /* options.m */,
 			);
 			path = cocoa;
-			sourceTree = "<group>";
+			sourceTree = SOURCE_ROOT;
 		};
 		B6CE7FCF0B28FBEC00EB65B3 /* Views */ = {
 			isa = PBXGroup;
@@ -1906,7 +1911,6 @@
 		F559859A038921CA01A804BA /* ui */ = {
 			isa = PBXGroup;
 			children = (
-				B6CE7E8A0B28027000EB65B3 /* cocoa */,
 				F541FB5C03B0B31601FF8235 /* scaler */,
 				F55985AD0389222701A804BA /* ui.h */,
 				F55985AE0389222701A804BA /* uidisplay.h */,
@@ -2319,6 +2323,7 @@
 				"$(SRCROOT)/config.h",
 				"$(FUSE_UPSTREAM_ROOT)/settings.dat",
 				"$(FUSE_UPSTREAM_ROOT)/settings.pl",
+				"$(SRCROOT)/CocoaSettings.pm",
 				"$(SRCROOT)/settings-cocoa-header.pl",
 				"$(SRCROOT)/settings-cocoa.pl",
 				"$(SRCROOT)/settings-preferences.pl",
@@ -2327,10 +2332,12 @@
 				"$(FUSE_PERL_ROOT)/cpp-perl.pl",
 				"$(FUSE_PERL_ROOT)/Fuse.pm",
 				"$(FUSE_PERL_ROOT)/Fuse/Dialog.pm",
-				"$(FUSE_UI_ROOT)/cocoa/options-cocoa-header.pl",
-				"$(FUSE_UI_ROOT)/cocoa/options-header.pl",
-				"$(FUSE_UI_ROOT)/cocoa/options.pl",
+				"$(SRCROOT)/options-cocoa-header.pl",
+				"$(SRCROOT)/options-header.pl",
+				"$(SRCROOT)/options.pl",
 				"$(FUSE_UI_ROOT)/options.dat",
+				"$(FUSE_UPSTREAM_ROOT)/debugger/commandl.l",
+				"$(FUSE_UPSTREAM_ROOT)/debugger/commandy.y",
 				"$(FUSE_Z80_ROOT)/z80.pl",
 				"$(FUSE_Z80_ROOT)/opcodes_base.dat",
 				"$(FUSE_Z80_ROOT)/opcodes_cb.dat",
@@ -2340,22 +2347,27 @@
 			);
 			name = "Run Script";
 			outputPaths = (
-				"$(SRCROOT)/settings.h",
-				"$(SRCROOT)/settings.m",
-				"$(SRCROOT)/settings_core.inc",
-				"$(SRCROOT)/settings_cocoa.h",
-				"$(SRCROOT)/options.h",
-				"$(SRCROOT)/options.m",
-				"$(SRCROOT)/options_cocoa.h",
-				"$(FUSE_Z80_ROOT)/opcodes_base.c",
-				"$(FUSE_Z80_ROOT)/z80_cb.c",
-				"$(FUSE_Z80_ROOT)/z80_ddfd.c",
-				"$(FUSE_Z80_ROOT)/z80_ddfdcb.c",
-				"$(FUSE_Z80_ROOT)/z80_ed.c",
+				"$(DERIVED_FILE_DIR)/generated/settings.h",
+				"$(DERIVED_FILE_DIR)/generated/settings.m",
+				"$(DERIVED_FILE_DIR)/generated/settings_core.inc",
+				"$(DERIVED_FILE_DIR)/generated/settings_cocoa.h",
+				"$(DERIVED_FILE_DIR)/generated/options.dat",
+				"$(DERIVED_FILE_DIR)/generated/options.h",
+				"$(DERIVED_FILE_DIR)/generated/options.m",
+				"$(DERIVED_FILE_DIR)/generated/options_cocoa.h",
+				"$(DERIVED_FILE_DIR)/generated/z80/opcodes_base.c",
+				"$(DERIVED_FILE_DIR)/generated/z80/z80_cb.c",
+				"$(DERIVED_FILE_DIR)/generated/z80/z80_ddfd.c",
+				"$(DERIVED_FILE_DIR)/generated/z80/z80_ddfdcb.c",
+				"$(DERIVED_FILE_DIR)/generated/z80/z80_ed.c",
+				"$(DERIVED_FILE_DIR)/generated/debugger/commandl.c",
+				"$(DERIVED_FILE_DIR)/generated/debugger/commandy.c",
+				"$(DERIVED_FILE_DIR)/generated/debugger/commandy.h",
+				"$(DERIVED_FILE_DIR)/generated/debugger/commandy.tab.h",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = make;
+			shellScript = "make CORE_GEN_DIR=\"$DERIVED_FILE_DIR/generated\"";
 		};
 		B7A1C0013A74D20000C0DE01 /* Build libgpg-error */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -2820,8 +2832,8 @@
 				B61F465709121DF100C8096C /* pentagon.c in Sources */,
 				B6D71DD21F6A94750000D666 /* divmmc.c in Sources */,
 				B61F465909121DF100C8096C /* command.c in Sources */,
-				B61F465B09121DF100C8096C /* commandy.y in Sources */,
-				B61F465A09121DF100C8096C /* commandl.l in Sources */,
+				B61F465B09121DF100C8096C /* commandy.c in Sources */,
+				B61F465A09121DF100C8096C /* commandl.c in Sources */,
 				B61F465C09121DF100C8096C /* debugger.c in Sources */,
 				B6772EF71FDFECC1002B4AAD /* phantom_typist.c in Sources */,
 				B61F465D09121DF100C8096C /* disassemble.c in Sources */,
@@ -3450,6 +3462,7 @@
 				GCC_OPTIMIZATION_LEVEL = 0;
 				GCC_VERSION = "";
 				HEADER_SEARCH_PATHS = (
+					"$(DERIVED_FILE_DIR)/generated",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libspectrum-prefix/include",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libgcrypt-prefix/include",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libgpg-error-prefix/include",
@@ -3515,6 +3528,7 @@
 				GCC_OPTIMIZATION_LEVEL = 3;
 				GCC_VERSION = "";
 				HEADER_SEARCH_PATHS = (
+					"$(DERIVED_FILE_DIR)/generated",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libspectrum-prefix/include",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libgcrypt-prefix/include",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libgpg-error-prefix/include",
@@ -3576,6 +3590,7 @@
 				GCC_OPTIMIZATION_LEVEL = 3;
 				GCC_VERSION = "";
 				HEADER_SEARCH_PATHS = (
+					"$(DERIVED_FILE_DIR)/generated",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libspectrum-prefix/include",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libgcrypt-prefix/include",
 					"$(PROJECT_DERIVED_FILE_DIR)/deps/libgpg-error-prefix/include",

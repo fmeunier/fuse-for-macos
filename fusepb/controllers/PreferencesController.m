@@ -503,9 +503,12 @@ cocoa_video_machine_is_timex_enabled( const char *machine )
 {
   settings_info local = { 0 };
   cocoa_read_preferences( &local, draft.store );
-  NSDictionary *beforeROMs = cocoa_preference_values( &local );
+  cocoa_native_settings native = { 0 };
+  cocoa_read_native_settings( &native, draft.store );
+  NSDictionary *beforeROMs = cocoa_project_preferences( &local, &native );
   settings_get_rom_array( &local, machineRoms );
-  NSDictionary *normalized = cocoa_preference_values( &local );
+  NSDictionary *normalized = cocoa_project_preferences( &local, &native );
+  cocoa_clear_native_settings( &native );
   settings_free( &local );
 
   NSDictionary *changes = draft.changes;

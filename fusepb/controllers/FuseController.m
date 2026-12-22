@@ -50,7 +50,7 @@
 #include "tape.h"
 #include "timer.h"
 #include "ui.h"
-#include "ui/cocoa/cocoaui.h"
+#include "cocoa/cocoaui.h"
 #include "uimedia.h"
 #include "uidisplay.h"
 

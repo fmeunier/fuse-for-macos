@@ -26,19 +26,13 @@ Run commands from the repo root unless noted otherwise.
 ```sh
 make fuse
 ```
-Preferred command. It regenerates Perl-derived files via `make -C fusepb`, builds `Fuse.app`, stages dependencies/plugins, and re-signs nested bundles.
+Preferred command. Xcode runs the generation rules in `fusepb/Makefile` as part of building `Fuse.app`. The build stages dependencies/plugins and re-signs nested bundles.
 Output: `fusepb/build/Deployment/Fuse.app`
 
 ### Clean
 ```sh
 make clean
 ```
-
-### Regenerate generated sources only
-```sh
-make -C fusepb
-```
-Use this after editing `.dat` or Perl generator inputs.
 
 ### Faster local Xcode build
 ```sh
@@ -164,10 +158,11 @@ Apply these when SwiftUI is already in use for a view or pane.
 ## Generated Files
 Do not hand-edit generated files unless you are intentionally editing generated output.
 Examples:
-- `fusepb/settings.m`, `fusepb/settings.h`, `fusepb/settings_cocoa.h` from `fuse/settings.dat`
-- `fusepb/options.m`, `fusepb/options.h`, `fusepb/options_cocoa.h` from `fuse/ui/options.dat`
-- `fuse/z80/opcodes_base.c`, `fuse/z80/z80_cb.c`, `fuse/z80/z80_ddfd.c`, `fuse/z80/z80_ddfdcb.c`, `fuse/z80/z80_ed.c` from `.dat` files via `fuse/z80/z80.pl`
-If behavior is generated, edit the source `.dat` or `.pl` files and regenerate with `make -C fusepb` or the relevant upstream build command.
+- `$(DERIVED_FILE_DIR)/generated/settings.m`, `settings.h`, `settings_core.inc`, `settings_cocoa.h` from `fuse/settings.dat` and the Cocoa generators
+- `$(DERIVED_FILE_DIR)/generated/options.m`, `options.h`, `options_cocoa.h` from `fuse/ui/options.dat` via `fusepb/options*.pl`
+- `$(DERIVED_FILE_DIR)/generated/z80/` from opcode `.dat` files via `fuse/z80/z80.pl`
+- `$(DERIVED_FILE_DIR)/generated/debugger/` from `fuse/debugger/commandl.l` and `commandy.y`
+Edit generator inputs, then run `make fuse` or build the Fuse scheme in Xcode. Xcode owns Settings, Options, Z80 and debugger outputs per target and configuration. Automated generation tests pass an explicit temporary `CORE_GEN_DIR`; there is no standalone default.
 
 ## macOS-Specific Rules
 - The emulator runs on a background thread in `fusepb/models/Emulator.m`.

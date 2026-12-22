@@ -85,8 +85,9 @@ probe_candidate( void )
   settings_current.emulation_speed = 123;
   settings_set_string( &settings_current.rom_128_0, "/new-live.rom" );
   settings_copy( &live, &settings_current );
-  edited.preferences_tab = 4;
-  edited.bilinear_filter = !baseline.bilinear_filter;
+  cocoa_native_settings native = { 0 };
+  cocoa_merge_native_values( &native, @{ @"preferencestab": @4, @"bilinear": @YES } );
+  assert( native.preferences_tab == 4 && native.bilinear_filter );
   edited.autosave_settings = !baseline.autosave_settings;
   edited.full_screen = !baseline.full_screen;
   edited.statusbar = !baseline.statusbar;
@@ -96,20 +97,22 @@ probe_candidate( void )
   assert( settings_equal( candidate, &live ) );
   fuse_host_free_settings( candidate );
 
-  settings_set_string( &edited.rom_48_0, "/custom.rom" );
+  settings_set_string( settings_get_rom_setting( &edited, 1, 0 ), "/custom.rom" );
   assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) == FUSE_HOST_OPERATION_OK );
   assert( settings_check_runtime( candidate, 0, &peripherals, &rom_only ) );
-  assert( rom_only && !peripherals && !strcmp( candidate->rom_48_0, "/custom.rom" ) );
-  assert( candidate->rom_48_0 != edited.rom_48_0 );
+  assert( rom_only && !peripherals && !strcmp( *settings_get_rom_setting( candidate, 1, 0 ), "/custom.rom" ) );
+  assert( *settings_get_rom_setting( candidate, 1, 0 ) != *settings_get_rom_setting( &edited, 1, 0 ) );
   fuse_host_free_settings( candidate );
 
   edited.interface1 = !baseline.interface1;
   settings_set_string( &edited.phantom_typist_mode, "Disabled" );
+  cocoa_prepare_typist( &edited, &native );
+  assert( native.typist_disabled && native.requested_auto_load && !cocoa_adapter.typist_disabled );
   settings_set_string( &edited.printer_text_filename, NULL );
   assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) == FUSE_HOST_OPERATION_OK );
   assert( settings_check_runtime( candidate, 0, &peripherals, &rom_only ) );
   assert( peripherals && !rom_only && !candidate->printer_text_filename );
-  assert( !strcmp( candidate->phantom_typist_mode, "Disabled" ) );
+  assert( !candidate->auto_load && !strcmp( candidate->phantom_typist_mode, "Auto" ) );
   assert( candidate->emulation_speed == 123 && !strcmp( candidate->start_machine, "48" ) );
   fuse_host_free_settings( candidate );
 
@@ -123,7 +126,8 @@ probe_candidate( void )
   assert( cocoa_build_runtime_candidate( &baseline, &edited, &candidate ) == FUSE_HOST_OPERATION_OK );
   settings_free( &baseline );
   settings_free( &edited );
-  assert( candidate->emulation_speed == 145 && !strcmp( candidate->rom_48_0, "/custom.rom" ) );
+  assert( candidate->emulation_speed == 145 &&
+          !strcmp( *settings_get_rom_setting( candidate, 1, 0 ), "/custom.rom" ) );
   assert( settings_equal( &settings_current, &live ) );
   settings_free( &live );
   fuse_host_free_settings( candidate );
@@ -138,6 +142,7 @@ probe_startup_actions( void )
   const char *argument;
   size_t executed = 0;
   settings_defaults( &host );
+  host.autosave_settings = 1;
 #define SET_ACTION( kind, field ) settings_set_string( &host.field, #field );
   COCOA_STARTUP_FIELDS( SET_ACTION )
 #undef SET_ACTION
@@ -197,9 +202,10 @@ probe_worker( void )
   report( "settings_dispose_current" );
   settings_defaults( &source );
   report( "settings_defaults" );
-  assert( !strcmp( source.rom_48_0, "48.rom" ) && source.autosave_settings );
+  assert( !strcmp( *settings_get_rom_setting( &source, 1, 0 ), "48.rom" ) );
   /* The upstream header's SETTINGS_ROM_COUNT is not the slot table size.
      Exercise the Cocoa field spellings and both ends of each table. */
+#if COCOA_PINNED_SETTINGS
   assert( settings_get_rom_setting( &source, 0, 0 ) == &source.rom_16_0 );
   assert( settings_get_rom_setting( &source, 1, 0 ) == &source.rom_48_0 );
   assert( settings_get_rom_setting( &source, 18, 0 ) == &source.rom_2048_0 );
@@ -207,16 +213,27 @@ probe_worker( void )
   assert( settings_get_rom_setting( &source, 20, 0 ) == &source.rom_2068_1 );
   assert( settings_get_rom_setting( &source, 38, 0 ) == &source.rom_se_0 );
   assert( settings_get_rom_setting( &source, 39, 0 ) == &source.rom_se_1 );
-  assert( !settings_get_rom_setting( &source, 40, 0 ) );
   assert( settings_get_rom_setting( &source, 0, 1 ) == &source.rom_interface1 );
+#else
+  assert( settings_get_rom_setting( &source, 0, 0 ) == &source.rom_16 );
+  assert( settings_get_rom_setting( &source, 1, 0 ) == &source.rom_48 );
+  assert( settings_get_rom_setting( &source, 18, 0 ) == &source.rom_tc2048 );
+  assert( settings_get_rom_setting( &source, 19, 0 ) == &source.rom_tc2068_0 );
+  assert( settings_get_rom_setting( &source, 20, 0 ) == &source.rom_tc2068_1 );
+  assert( settings_get_rom_setting( &source, 38, 0 ) == &source.rom_spec_se_0 );
+  assert( settings_get_rom_setting( &source, 39, 0 ) == &source.rom_spec_se_1 );
+  assert( settings_get_rom_setting( &source, 0, 1 ) == &source.rom_interface_1 );
+#endif
+  assert( !settings_get_rom_setting( &source, 40, 0 ) );
   assert( settings_get_rom_setting( &source, 13, 1 ) == &source.rom_uspeech );
   assert( !settings_get_rom_setting( &source, 14, 1 ) );
-  settings_set_string( &source.rom_48_0, "/custom.rom" );
+  char **slot = settings_get_rom_setting( &source, 1, 0 );
+  settings_set_string( slot, "/custom.rom" );
   settings_copy( &copy, &source );
   settings_copy( &copy, &copy );
   report( "settings_copy" );
-  assert( settings_equal( &copy, &source ) && copy.rom_48_0 != source.rom_48_0 );
-  settings_set_string( &source.rom_48_0, "/new.rom" );
+  assert( settings_equal( &copy, &source ) && *settings_get_rom_setting( &copy, 1, 0 ) != *slot );
+  settings_set_string( slot, "/new.rom" );
   assert( !settings_equal( &source, &copy ) );
   settings_replace( &replaced, &source );
   settings_replace( &replaced, &copy );
@@ -227,9 +244,9 @@ probe_worker( void )
   assert( settings_equal( &source, &settings_default ) );
   settings_free( &source );
   settings_free( &copy );
-  assert( !strcmp( replaced.rom_48_0, "/custom.rom" ) );
+  assert( !strcmp( *settings_get_rom_setting( &replaced, 1, 0 ), "/custom.rom" ) );
   settings_free( &replaced );
-  assert( !replaced.rom_48_0 );
+  assert( !*settings_get_rom_setting( &replaced, 1, 0 ) );
   settings_free( &replaced );
   report( "settings_free" );
 }
@@ -241,12 +258,12 @@ probe_draft( void )
 {
   NSUserDefaults *shared = [NSUserDefaults standardUserDefaults];
   NSDictionary *before = [shared dictionaryRepresentation];
-  settings_info snapshot = { 0 }, edited = { 0 };
-  settings_defaults( &snapshot );
-  snapshot.emulation_speed = 143;
-  settings_set_string( &snapshot.rom_48_0, "/before.rom" );
-  NSDictionary *opening = cocoa_preference_values( &snapshot );
-  settings_free( &snapshot );
+  settings_info edited = { 0 };
+  /* The draft opens on Cocoa defaults, not the released core defaults. */
+  NSMutableDictionary *opening = [NSMutableDictionary dictionaryWithDictionary:
+    cocoa_preference_values( &settings_default )];
+  opening[@"speed"] = @143;
+  opening[@"rom480"] = @"/before.rom";
   SettingsDraft *draft = [[SettingsDraft alloc] initWithValues:opening];
   SettingsDraft *other = [[SettingsDraft alloc] initWithValues:opening];
   assert( draft.store && other.store && !draft.changes.count );
@@ -262,7 +279,8 @@ probe_draft( void )
   settings_defaults( &edited );
   assert( !cocoa_read_preferences( &edited, draft.store ) );
   assert( edited.emulation_speed == 120 && edited.joystick_1_fire_15 == 35 );
-  assert( !strcmp( edited.rom_48_0, "48.rom" ) && !strcmp( edited.start_machine, "128" ) );
+  assert( !strcmp( *settings_get_rom_setting( &edited, 1, 0 ), "48.rom" ) &&
+          !strcmp( edited.start_machine, "128" ) );
   settings_free( &edited );
   [draft resetToValues:cocoa_preference_values( &settings_default )];
   assert( [draft.store integerForKey:@"speed"] == 100 && draft.changes.count == 2 );
@@ -289,6 +307,7 @@ int main( void )
     observe( [NSUserDefaultsController class], @selector(sharedUserDefaultsController), @selector(controller) );
     settings_info prefs = { 0 };
     settings_defaults( &prefs );
+    prefs.autosave_settings = 1;
     assert( !defaults_calls && !controller_calls );
     settings_set_string( &prefs.start_machine, "128" );
     assert( !defaults_calls && !controller_calls );
@@ -317,7 +336,7 @@ int main( void )
     assert( prefs.autosave_settings == 1 );
     assert( !strcmp( prefs.snapshot, "/launch.szx" ) );
     assert( !prefs.sound_device );
-    assert( !strcmp( prefs.rom_48_0, "48.rom" ) );
+    assert( !strcmp( *settings_get_rom_setting( &prefs, 1, 0 ), "48.rom" ) );
     assert( !strcmp( prefs.rom_128_0, "/custom.rom" ) );
     assert( !strcmp( prefs.phantom_typist_mode, "Disabled" ) );
     /* A newer menu history must survive writing an older core record. */
@@ -354,6 +373,7 @@ int main( void )
     settings_end( 1 );
     assert( !settings_current_is_owned() && [values[@"speed"] intValue] == 95 );
     settings_init_defaults();
+    settings_current.autosave_settings = 1;
     settings_current.emulation_speed = 137;
     settings_end( 1 );
     assert( !settings_current_is_owned() && [values[@"speed"] intValue] == 137 );

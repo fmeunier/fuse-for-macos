@@ -207,7 +207,6 @@ analyze:
 ## After xcodebuild, embedded bundled components are re-signed explicitly and
 ## Fuse.app is then re-signed to seal the corrected nested-code hashes.
 fuse:
-	$(MAKE) -C fusepb
 	@echo "Running Xcode app build"
 	xcodebuild -project $(XCODEPROJ) -scheme Fuse -configuration Deployment \
 		-destination 'platform=macOS' \
@@ -565,7 +564,6 @@ list-teams:
 
 ## Clean the fuse build products.
 clean:
-	$(MAKE) -C fusepb clean
 	xcodebuild -project $(XCODEPROJ) -configuration Deployment clean
 	rm -f Fuse-adhoc.zip
 	rm -f $(NOTARIZE_ZIP) $(DIST_ZIP) $(SPARKLE_ZIP)

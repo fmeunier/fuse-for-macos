@@ -1,8 +1,11 @@
 /* Compile the unmodified Fuse 1.10.2 settings implementation as C.
-   The generated record and all its clients use the same Cocoa schema. */
+   Only the pinned pre-vendor fork uses the previous ROM field names. */
 #include <config.h>
 
-#include "settings.h"
+#include <settings.h>
+#include <settings_cocoa.h>
+
+#if COCOA_PINNED_SETTINGS
 
 /* Only the upstream slot lookup hard-codes these eight upstream names. */
 #define rom_16 rom_16_0
@@ -13,6 +16,7 @@
 #define rom_spec_se_0 rom_se_0
 #define rom_spec_se_1 rom_se_1
 #define rom_interface_1 rom_interface1
+#endif
 
 /* 1.10.2 frees the destination before reading the source. Preserve Cocoa's
    self-copy guarantee at the boundary, not in the upstream generator. */
@@ -20,7 +24,7 @@ static void core_copy( settings_info *dest, settings_info *src );
 static void core_replace( settings_info *dest, const settings_info *src );
 #define settings_copy core_copy
 #define settings_replace core_replace
-#include "settings_core.inc"
+#include <settings_core.inc>
 #undef settings_replace
 #undef settings_copy
 

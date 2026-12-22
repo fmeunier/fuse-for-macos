@@ -27,7 +27,7 @@
 
 #include <libspectrum.h>
 
-#include "ui/cocoa/SDL_joystick/SDL_sysjoystick.h"
+#include "cocoa/SDL_joystick/SDL_sysjoystick.h"
 #include "joystick.h"
 
 @implementation HIDJoystick

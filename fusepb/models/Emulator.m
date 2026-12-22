@@ -46,7 +46,7 @@
 #include "keyboard.h"
 #include "keystate.h"
 #include "machine.h"
-#include "ui/cocoa/cocoaui.h"
+#include "cocoa/cocoaui.h"
 #include "peripherals/joystick.h"
 #include "rzx.h"
 #include "settings.h"
@@ -64,7 +64,7 @@
 #include "tape.h"
 #include "timer.h"
 #include "phantom_typist.h"
-#include "ui/cocoa/cocoascreenshot.h"
+#include "cocoa/cocoascreenshot.h"
 #include "ui/ui.h"
 #include "ui/ui_internals.h"
 #include "ui/uijoystick.h"
@@ -427,9 +427,9 @@ static void
 publish_video_settings( const settings_info *settings )
 {
   DisplayVideoPolicy policy = 0;
-  if( settings->full_screen_panorama ) policy |= DisplayPanorama;
+  if( cocoa_adapter.full_screen_panorama ) policy |= DisplayPanorama;
   if( settings->statusbar ) policy |= DisplayStatusBar;
-  if( settings->bilinear_filter ) policy |= DisplayBilinear;
+  if( cocoa_adapter.bilinear_filter ) policy |= DisplayBilinear;
   emulation_session_perform_on_main_thread( [EmulationSessionController instance],
     @selector(applyVideoSettings:), @(policy), NO );
 }
@@ -499,6 +499,10 @@ publish_machine_catalogue( void )
   BOOL prompt = host.joy_prompt;
   /* A previous session's window state is not a request to enter full screen. */
   host.full_screen = 0;
+  cocoa_prepare_typist( &host, &cocoa_adapter );
+#if COCOA_PINNED_SETTINGS
+  host.joy_keyboard = cocoa_adapter.joy_keyboard;
+#endif
   publish_video_settings( &host );
   BOOL ready = cocoa_prepare_host( &host, &resources, hostDiagnostics ) == FUSE_INIT_READY;
   settings_free( &host );
@@ -662,6 +666,7 @@ publish_machine_catalogue( void )
     values = [NSDictionary dictionaryWithDictionary:filtered];
   }
   cocoa_shutdown_host( hostDiagnostics, values, receiveDiagnostics );
+  cocoa_clear_native_settings( &cocoa_adapter );
   [temporaryLaunchKeys release];
   temporaryLaunchKeys = nil;
   [hostDiagnostics release];
@@ -712,6 +717,8 @@ publish_machine_catalogue( void )
     launchSettings = calloc( 1, sizeof( *launchSettings ) );
     if( launchSettings ) {
       settings_defaults( launchSettings );
+      launchSettings->autosave_settings = 1;
+      cocoa_read_native_settings( &cocoa_adapter, NSUserDefaults.standardUserDefaults );
       if( cocoa_read_preferences( launchSettings, NSUserDefaults.standardUserDefaults ) ) {
         settings_free( launchSettings );
         free( launchSettings );
@@ -1342,6 +1349,10 @@ static const size_t pokeLocationLimit = 20;
 static void
 apply_adapter_edits( NSDictionary *edits )
 {
+  cocoa_merge_native_values( &cocoa_adapter, edits );
+  if( edits[@"phantomtypistmode"] )
+    cocoa_adapter.typist_disabled = [edits[@"phantomtypistmode"] isEqual:@"Disabled"];
+  if( edits[@"autoload"] ) cocoa_adapter.requested_auto_load = [edits[@"autoload"] boolValue];
   cocoa_merge_adapter_values( &settings_current, edits );
   if( edits[@"bilinear"] || edits[@"statusbar"] || edits[@"fullscreenpanorama"] )
     publish_video_settings( &settings_current );
@@ -1722,7 +1733,7 @@ apply_adapter_edits( NSDictionary *edits )
   MachineControls controls = MachineControlsReady;
   if( snap ) controls |= MachineDidaktikSnap;
   if( red ) controls |= MachineMultifaceRed;
-  if( settings_current.joy_keyboard ) controls |= MachineKeyboardJoystick;
+  if( cocoa_adapter.joy_keyboard ) controls |= MachineKeyboardJoystick;
   if( settings_current.recreated_spectrum ) controls |= MachineRecreatedKeyboard;
   if( settings_current.keyboard_arrows_shifted ) controls |= MachineShiftedArrows;
   if( controls == publishedMachineControls ) return;
@@ -1738,9 +1749,9 @@ apply_adapter_edits( NSDictionary *edits )
   if( [key isEqual:@"keyboard"] ) {
     /* The keyboard joystick gate is a Cocoa extension, not a runtime field. */
     if( ![self releaseKeyboardForModeChange] ) return nil;
-    settings_current.joy_keyboard = !settings_current.joy_keyboard;
+    cocoa_set_keyboard_joystick( !cocoa_adapter.joy_keyboard );
     return @{ @"result": @(FUSE_HOST_OPERATION_OK),
-              @"values": @{ key: @(settings_current.joy_keyboard) } };
+              @"values": @{ key: @(cocoa_adapter.joy_keyboard) } };
   }
   BOOL current;
   if( [key isEqual:@"recreatedspectrum"] ) current = settings_current.recreated_spectrum;
@@ -2132,9 +2143,20 @@ apply_adapter_edits( NSDictionary *edits )
   /* Let the keyboard change its own bits, then overlay the held gamepad
      levels again. Never replay a key packet to reconstruct a shared bit. */
   [self submitInput:^fuse_host_operation_result(Emulator *worker) {
-    fuse_host_operation_result result = cocoa_joystick_suspend();
+    fuse_host_operation_result result = fuse_engine_check_operation();
     if( result != FUSE_HOST_OPERATION_OK ) return result;
-    result = action( worker );
+    result = cocoa_joystick_suspend();
+    if( result != FUSE_HOST_OPERATION_OK ) return result;
+    /* The release has no separate keyboard enable bit. Scope the gate to
+       keyboard dispatch, preserving the configured output for snapshots. */
+    if( cocoa_adapter.joy_keyboard ) {
+      result = action( worker );
+    } else {
+      int output = settings_current.joystick_keyboard_output;
+      settings_current.joystick_keyboard_output = JOYSTICK_TYPE_NONE;
+      result = action( worker );
+      settings_current.joystick_keyboard_output = output;
+    }
     cocoa_joystick_resume();
     return result;
   }];

@@ -326,12 +326,12 @@ int main(void) {
 
 
 def main():
-  # Use the same filtered settings input as the app.
-  subprocess.run(["make", "-C", "fusepb", "settings.m"], cwd=ROOT, check=True)
-  generated = (ROOT / "fusepb/settings.m").read_text()
   controller = (ROOT / "fusepb/controllers/PreferencesController.m").read_text()
   with tempfile.TemporaryDirectory(prefix="fuse-rom-tests-") as directory:
     directory = pathlib.Path(directory)
+    subprocess.run(["make", "-C", "fusepb", f"CORE_GEN_DIR={directory}", "settings-generated"],
+                   cwd=ROOT, check=True)
+    generated = (directory / "settings.m").read_text()
     run_harness(directory, "rom-mappings", mapping_harness(generated))
     run_harness(directory, "rom-controller", controller_harness(controller))
 

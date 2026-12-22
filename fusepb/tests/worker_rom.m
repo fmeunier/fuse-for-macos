@@ -63,7 +63,7 @@ probe_preflight( cocoa_rom_provider *provider )
   [disabled removeAllObjects];
   assert( cocoa_preflight_host_roms( provider, &native, 1, &host, &report, disabled ) );
   assert( !report.used_48 && !strcmp( report.missing_bank, "128-1.rom" ) && !disabled.count );
-  settings_set_string( &native.rom_interface1, "128-0.rom" );
+  settings_set_string( settings_get_rom_setting( &native, 0, 1 ), "128-0.rom" );
   assert( !cocoa_preflight_host_roms( provider, &native, 0, &host, &report, disabled ) );
   assert( report.used_48 && host.interface1 && !host.multiface1 && host.multiface3 );
   assert( !strcmp( native.start_machine, "128" ) && !strcmp( host.start_machine, "48" ) );
@@ -109,8 +109,8 @@ probe_worker_rom( void )
   write_rom( root, "128-1.rom", 16384, 3 );
   settings_set_string( &native.rom_128_0, "missing.rom" );
   settings_set_string( &native.rom_128_1, "missing.rom" );
-  settings_set_string( &native.rom_48_0, "rom_48_0:mine.rom" );
-  settings_set_string( &native.rom_interface1, "128-0.rom" );
+  settings_set_string( settings_get_rom_setting( &native, 1, 0 ), "rom_48_0:mine.rom" );
+  settings_set_string( settings_get_rom_setting( &native, 0, 1 ), "128-0.rom" );
   assert( !cocoa_copy_rom_settings( &host, &native, 1 ) );
   assert( !cocoa_copy_rom_settings( &restored, &host, 0 ) );
   assert( settings_equal( &native, &restored ) );
@@ -121,7 +121,7 @@ probe_worker_rom( void )
   assert( !resources.acquire_rom( resources.context, host.rom_128_1, &rom ) );
   assert( !rom.custom && rom.data[0] == 3 );
   rom.release( rom.context );
-  assert( !resources.acquire_rom( resources.context, host.rom_interface1, &rom ) );
+  assert( !resources.acquire_rom( resources.context, *settings_get_rom_setting( &host, 0, 1 ), &rom ) );
   assert( rom.custom && rom.length == 16384 && rom.data[0] == 2 );
   rom.release( rom.context );
   assert( resources.acquire_rom( resources.context, "128-0.rom", &rom ) );

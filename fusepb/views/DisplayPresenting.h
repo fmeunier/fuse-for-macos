@@ -9,7 +9,7 @@
 
 #import <Cocoa/Cocoa.h>
 
-#include "ui/cocoa/cocoadisplay.h"
+#include "cocoa/cocoadisplay.h"
 
 #include "DisplayOverlayState.h"
 

@@ -1,10 +1,12 @@
 #!/usr/bin/perl
-# Run from the Fuse source directory. Both upstream generators receive the
-# same schema; the Cocoa generators retain the original conversion column.
+# Run from the Fuse source directory. The two core generators must always
+# consume the same schema, independently of the frontend's preference policy.
 use strict;
 use warnings;
 use File::Temp qw(tempfile);
 use FindBin qw($Bin);
+use lib $Bin;
+use CocoaSettings;
 
 sub generate {
   my ( $script, @args ) = @_;
@@ -20,6 +22,19 @@ if( $mode eq '--native' ) {
 }
 
 die "Unknown settings mode: $mode\n" unless $mode =~ /^--(header|core|schema)$/;
+unless( CocoaSettings::pinned( $data ) ) {
+  if( $mode eq '--schema' ) {
+    open my $source, '<', $data or die "$data: $!\n";
+    print while <$source>;
+  } elsif( $mode eq '--header' ) {
+    generate( 'settings-header.pl', $data );
+  } else {
+    generate( 'settings.pl', $data, $options );
+  }
+  exit 0;
+}
+
+# Only the pinned fork carries the obsolete conversion column and NSArray.
 open my $source, '<', $data or die "$data: $!\n";
 my ( $filtered, $path ) = tempfile( TMPDIR => 1, UNLINK => 1 );
 while( <$source> ) {

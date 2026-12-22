@@ -240,7 +240,11 @@ def main():
   parser.add_argument("--controller", type=pathlib.Path,
                       default=ROOT / "fusepb/models/Emulator.m")
   args = parser.parse_args()
-  deps = ROOT / "fusepb/build/Fuse.build/DerivedSources/deps"
+  build = ROOT / "fusepb/build/Fuse.build"
+  deps = build / "DerivedSources/deps"
+  generated = build / "Deployment/Fuse.build/DerivedSources/generated"
+  if not (generated / "options.h").is_file():
+    parser.error("generated options.h not found; run make fuse first")
   spectrum = deps / "libspectrum-prefix"
   if not (spectrum / "lib/libspectrum.a").is_file():
     parser.error("staged libspectrum not found; run make fuse first")
@@ -259,7 +263,7 @@ def main():
     subprocess.run([
       "xcrun", "clang", "-g", "-O1", "-flto", "-fsanitize=address",
       "-fno-omit-frame-pointer", "-fobjc-exceptions", "-Wl,-dead_strip",
-      "-I" + str(spectrum / "include"), "-I" + str(ROOT / "fusepb"),
+      "-I" + str(generated), "-I" + str(spectrum / "include"), "-I" + str(ROOT / "fusepb"),
       "-I" + str(ROOT / "fuse"), "-I" + str(ROOT / "fuse/peripherals/disk"),
       str(harness), *[str(ROOT / "fuse" / p) for p in sources],
       str(spectrum / "lib/libspectrum.a"),

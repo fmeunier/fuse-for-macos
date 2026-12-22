@@ -15,7 +15,7 @@
 #import "FuseController.h"
 
 #include "input.h"
-#include "ui/cocoa/cocoaui.h"
+#include "cocoa/cocoaui.h"
 
 #define QZ_f 0x03
 

@@ -31,8 +31,8 @@
 
 #include "fuse.h"
 #include "main.h"
-#include "settings.h"
-#include "settings_cocoa.h"
+#include <settings.h>
+#include <settings_cocoa.h>
 
 int ac;
 char **av;

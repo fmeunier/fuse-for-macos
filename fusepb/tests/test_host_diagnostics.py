@@ -117,7 +117,8 @@ def main():
     path = Path(directory) / 'test.m'
     path.write_text(source)
     binary = path.with_suffix('')
-    subprocess.run(['xcrun', 'clang', '-fblocks', '-Ifusepb/models', '-Ifusepb', '-Ifuse',
+    subprocess.run(['xcrun', 'clang', '-fblocks', '-Ifusepb/build/Fuse.build/Deployment/Fuse.build/DerivedSources/generated',
+                    '-Ifusepb/models', '-Ifusepb', '-Ifuse',
                     '-I' + str(deps / 'libgcrypt-prefix/include'),
                     '-I' + str(deps / 'libgpg-error-prefix/include'), str(path),
                     '-framework', 'Foundation', '-o', str(binary)], cwd=ROOT, check=True)

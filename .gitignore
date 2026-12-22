@@ -9,13 +9,6 @@
 .notary-log.json
 build/
 fusepb/LocalSigning.xcconfig
-fusepb/options.h
-fusepb/options.m
-fusepb/options_cocoa.h
-fusepb/settings.h
-fusepb/settings.m
-fusepb/settings_core.inc
-fusepb/settings_cocoa.h
 fusepb/Fuse.xcodeproj/project.xcworkspace/
 fusepb/Fuse.xcodeproj/xcuserdata/
 

@@ -10,6 +10,7 @@ PB = Path(__file__).resolve().parents[1]
 BUILD = PB / 'build/Fuse.build'
 OBJECTS = BUILD / 'Deployment/Fuse.build/Objects-normal/arm64'
 DEPS = BUILD / 'DerivedSources/deps'
+GENERATED = BUILD / 'Deployment/Fuse.build/DerivedSources/generated'
 
 
 def main():
@@ -19,10 +20,11 @@ def main():
   parser.parse_args()
   objects = [OBJECTS / name for name in ('settings.o', 'SettingsCore.o', 'options.o',
                                          'utils_string.o', 'fuse-config.o', 'SettingsDraft.o')]
-  inputs = [PB / name for name in ('Makefile', 'settings.h', 'settings_cocoa.h', 'settings.m',
+  inputs = [GENERATED / name for name in ('settings.h', 'settings_cocoa.h', 'settings.m')]
+  inputs += [PB / name for name in ('Makefile',
                                    'settings-cocoa-header.pl', 'settings-cocoa.pl',
                                    'settings-preferences.pl', 'settings-startup.pl')]
-  core_inputs = [PB / name for name in ('SettingsCore.c', 'settings_core.inc', 'settings.h')]
+  core_inputs = [PB / 'SettingsCore.c', GENERATED / 'settings_core.inc', GENERATED / 'settings.h']
   core_inputs += [PB.parent / 'fuse' / name for name in ('settings.pl', 'ui/options.dat')]
   inputs += [PB.parent / 'fuse' / name for name in ('settings.dat', 'settings-header.pl', 'ui/options.dat')]
   draft_inputs = [PB / 'models' / name for name in ('SettingsDraft.h', 'SettingsDraft.m')]
@@ -40,7 +42,7 @@ def run_boundary(directory, objects):
                ('libspectrum', 'libgcrypt', 'libgpg-error')]
   binary = directory / 'settings-boundary'
   subprocess.run(['xcrun', 'clang', '-Wall', '-Werror', '-Wl,-dead_strip',
-                  '-I', PB, '-I', PB / 'models', '-I', PB.parent / 'fuse',
+                  '-I', GENERATED, '-I', PB, '-I', PB / 'models', '-I', PB.parent / 'fuse',
                   '-I', DEPS / 'libgcrypt-prefix/include', '-I', DEPS / 'libgpg-error-prefix/include',
                   Path(__file__).with_name('settings_boundary.m'),
                   Path(__file__).with_name('worker_settings.m'),

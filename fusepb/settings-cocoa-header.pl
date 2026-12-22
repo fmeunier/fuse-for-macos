@@ -28,18 +28,20 @@ use strict;
 use lib 'perl';
 
 use Fuse;
+use FindBin qw($Bin);
+use lib $Bin;
+use CocoaSettings;
 
 my $bindings = @ARGV && $ARGV[0] eq '--bindings';
 shift if $bindings;
 my ( %options, %machine_roms );
-while( <> ) {
-  next unless /^rom_/;
-  chomp;
-  my ( $name, $type, $default, $convert, $short, $option, $key ) = split /\s*,\s*/;
+my @fields = CocoaSettings::fields( $ARGV[0] );
+for my $row ( @fields ) {
+  my ( $field, $type, $default ) = @$row;
+  next unless $field =~ /^rom_/;
+  my $name = CocoaSettings::slot( $field );
   die "Invalid ROM field: $name\n" if $type ne 'string' || exists $options{$name};
-  $option ||= $name =~ s/_/-/gr;
-  $key ||= $option =~ s/-//gr;
-  $options{$name} = { default => $default, configfile => $key };
+  $options{$name} = { default => $default, field => $field };
   if( $name =~ /^rom_(.*)_(\d+)$/ ) {
     $machine_roms{$1}[$2] = $name;
   }
@@ -61,6 +63,24 @@ print << 'CODE';
 #ifndef FUSE_SETTINGS_COCOA_H
 #define FUSE_SETTINGS_COCOA_H
 
+CODE
+print "#define COCOA_PINNED_SETTINGS " . CocoaSettings::pinned( $ARGV[0] ) . "\n";
+print "typedef struct cocoa_native_settings {\n";
+for my $row ( @fields ) {
+  my ( $name, $type ) = @$row;
+  next unless CocoaSettings::native( $name );
+  print $type eq 'string' ? "  char *$name;\n" : "  int $name;\n";
+}
+print <<'CODE';
+  int typist_disabled, requested_auto_load;
+} cocoa_native_settings;
+
+/* Initialized before the worker starts; owned by that worker thereafter. */
+extern cocoa_native_settings cocoa_adapter;
+void cocoa_clear_native_settings( cocoa_native_settings *native );
+
+#ifdef __OBJC__
+#include <strings.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSUserDefaults.h>
@@ -68,6 +88,31 @@ print << 'CODE';
 
 #include "settings.h"
 #include "fuse-host-settings.h"
+
+/* Disabled is a native mode, not a valid released phantom typist string.
+   Only translate detached candidates. Do not change the active preference
+   until the worker accepts the transaction. */
+static inline void
+cocoa_prepare_typist( settings_info *settings, cocoa_native_settings *native )
+{
+  native->requested_auto_load = settings->auto_load;
+  native->typist_disabled = settings->phantom_typist_mode &&
+    !strcasecmp( settings->phantom_typist_mode, "Disabled" );
+  if( native->typist_disabled ) {
+    settings->auto_load = 0;
+    settings_set_string( &settings->phantom_typist_mode, "Auto" );
+  }
+}
+
+/* Worker only, after releasing any held keyboard translations. */
+static inline void
+cocoa_set_keyboard_joystick( int enabled )
+{
+  cocoa_adapter.joy_keyboard = enabled;
+#if COCOA_PINNED_SETTINGS
+  settings_current.joy_keyboard = enabled;
+#endif
+}
 
 /* Worker only. Inputs are borrowed snapshots, not live settings. On success
    the caller owns *candidate and must use fuse_host_free_settings(). Machine
@@ -79,8 +124,12 @@ fuse_host_operation_result cocoa_build_runtime_candidate(
 /* Project a worker-owned record without accessing a preference store.
    The reverse conversion reads only the caller-supplied store. */
 NSDictionary *cocoa_preference_values( const settings_info *settings );
+NSDictionary *cocoa_project_preferences( const settings_info *settings,
+                                        const cocoa_native_settings *native );
+void cocoa_read_native_settings( cocoa_native_settings *native, NSUserDefaults *defaults );
 void cocoa_merge_runtime_values( settings_info *target, NSDictionary *values );
 void cocoa_merge_adapter_values( settings_info *target, NSDictionary *values );
+void cocoa_merge_native_values( cocoa_native_settings *target, NSDictionary *values );
 int cocoa_read_preferences( settings_info *settings, NSUserDefaults *defaults );
 int read_config_file( settings_info *settings );
 /* Returns the index of the first non-option argument. */
@@ -88,6 +137,7 @@ int cocoa_parse_launch_options( settings_info *settings, int argc, char **argv,
                                 int *explicit_machine );
 
 /* Main thread only, before loading the application bindings. */
+NSDictionary *cocoa_registered_defaults( void );
 void cocoa_register_defaults( void );
 
 NSMutableArray*
@@ -116,11 +166,12 @@ for my $field ( sort keys %options ) {
   die "Missing ROM size for $field\n" unless $length;
   my $alternate = $id eq 'interface1' ? 0x4000 : 0;
   my $machine = $id =~ /^(.*)_\d+$/ ? qq("$1") : 'NULL';
-  printf " \\\n  X( %s, %s, 0x%04x, 0x%04x, %s )", $field, $options{$field}->{default}, $length, $alternate, $machine;
+  printf " \\\n  X( %s, %s, 0x%04x, 0x%04x, %s )", $options{$field}->{field}, $options{$field}->{default}, $length, $alternate, $machine;
 }
 print "\n\n";
 
 print << 'CODE';
+#endif /* __OBJC__ */
 #endif                          /* #ifndef FUSE_SETTINGS_COCOA_H */
 CODE
 
@@ -237,6 +288,7 @@ sub emit_slots {
   for my $i ( 0 .. $#$slots ) {
     my $field = $slots->[$i];
     die "Missing ROM field: $field\n" unless exists $options{$field};
+    $field = $options{$field}->{field};
     print <<"CODE";
     settings_rom_path_string( settings->$field ), \@"rom$i",
     \@(settings_default.$field), \@"default_rom$i",
@@ -248,8 +300,9 @@ CODE
 sub export_slots {
   my ( $slots ) = @_;
   for my $i ( 0 .. $#$slots ) {
+    my $field = $options{$slots->[$i]}->{field};
     print <<"CODE";
-      settings_set_string( &settings->$slots->[$i], [[roms objectForKey:\@"rom$i"] UTF8String] );
+      settings_set_string( &settings->$field, [[roms objectForKey:\@"rom$i"] UTF8String] );
 CODE
   }
 }

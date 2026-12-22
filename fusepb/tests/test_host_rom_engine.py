@@ -17,6 +17,10 @@ def main():
               deps / 'libgcrypt-prefix/include', deps / 'libgpg-error-prefix/include']
   with tempfile.TemporaryDirectory(prefix='fuse-host-rom-engine-') as directory:
     folder = Path(directory)
+    # The injected driver is compiled before Xcode builds the isolated app.
+    generated = folder / 'Fuse.build/Deployment/Fuse.build/DerivedSources/generated'
+    subprocess.run(['make', '-C', pb, f'CORE_GEN_DIR={generated}', 'settings-generated'], check=True)
+    includes.insert(0, generated)
     # Redirect only the Objective-C caller, not the core's C definition.
     header = folder / 'probe.h'
     header.write_text('#ifdef __OBJC__\n#define fuse_shutdown probe_host_shutdown\n#endif\n')
