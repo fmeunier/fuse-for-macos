@@ -7,7 +7,7 @@
 
 /* In legacy execution order: Interface 1 endpoints, do_start_files(), then
    the debugger command. Keep the inventory aligned with the bulk validator. */
-#define COCOA_STARTUP_FIELDS(X) \
+#define COCOA_STARTUP_THROUGH_SNAPSHOT(X) \
   X( RS232_RX, rs232_rx ) \
   X( RS232_TX, rs232_tx ) \
   X( SNET, snet ) \
@@ -19,7 +19,9 @@
   X( BETA, betadisk_file ) \
   X( DOCK, dck_file ) \
   X( IF2, if2_file ) \
-  X( SNAPSHOT, snapshot ) \
+  X( SNAPSHOT, snapshot )
+
+#define COCOA_STARTUP_AFTER_SNAPSHOT(X) \
   X( TAPE, tape_file ) \
   X( MDR1, mdr_file ) \
   X( MDR2, mdr_file2 ) \
@@ -42,9 +44,15 @@
   X( RECORD, record_file ) \
   X( DEBUGGER, debugger_command )
 
+#define COCOA_STARTUP_FIELDS(X) \
+  COCOA_STARTUP_THROUGH_SNAPSHOT(X) \
+  COCOA_STARTUP_AFTER_SNAPSHOT(X)
+
 #define STARTUP_KIND( kind, field ) COCOA_START_##kind,
 typedef enum {
-  COCOA_STARTUP_FIELDS( STARTUP_KIND )
+  COCOA_STARTUP_THROUGH_SNAPSHOT( STARTUP_KIND )
+  COCOA_START_SCREEN, /* Finder-only, after the snapshot selects its machine. */
+  COCOA_STARTUP_AFTER_SNAPSHOT( STARTUP_KIND )
   COCOA_START_COUNT
 } cocoa_startup_kind;
 #undef STARTUP_KIND
@@ -54,6 +62,7 @@ typedef struct {
   int ignored[COCOA_START_COUNT]; /* Retain conflicts for caller diagnostics. */
   cocoa_startup_kind cursor;
   int active;
+  fuse_screenshot_format screen_format;
   int automatic_zxcf; /* Untyped hard disk with no active controller. */
   fuse_media_decision_id pending;
   fuse_host_operation_result error;

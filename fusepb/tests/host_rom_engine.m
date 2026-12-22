@@ -22,6 +22,8 @@
 #include "fuse-host-media.h"
 #include "HostLaunchFiles.h"
 #include "memory_pages.h"
+#include "spectrum.h"
+#include "peripherals/scld.h"
 #include "periph.h"
 #include "peripherals/disk/drive.h"
 #include "peripherals/disk/fdd.h"
@@ -1518,6 +1520,17 @@ check_dock( cocoa_startup_dispatch *dispatch, const char *mode )
     NSUInteger messages = inbox.count;
     assert( ![worker screenshotScrWrite:"timex.mlt"] );
     assert( ![worker screenshotScrRead:"timex.mlt"] && inbox.count == messages );
+    NSMutableData *image = [NSMutableData dataWithLength:12288];
+    memset( image.mutableBytes, 0x5a, 6144 );
+    memset( (unsigned char *)image.mutableBytes + 6144, 0x47, 6144 );
+    assert( [image writeToFile:@"generic.MLT" atomically:YES] );
+    [worker openFile:"generic.MLT"];
+    /* Export reads the last rendered frame. While paused, inspect both
+       Timex planes directly instead of round-tripping stale pixels. */
+    assert( inbox.count == messages );
+    assert( !memcmp( RAM[memory_current_screen], image.bytes, 6144 ) );
+    assert( !memcmp( RAM[memory_current_screen] + ALTDFILE_OFFSET,
+                     (const unsigned char *)image.bytes + 6144, 6144 ) );
     assert( [worker dckEject] == FUSE_HOST_OPERATION_OK );
     assert( [worker dckInsert:path] == FUSE_HOST_OPERATION_OK );
     [worker unpause];
@@ -2146,6 +2159,21 @@ probe_host_rom_init( int argc, char **argv )
       assert( [inbox[messages][@"message"] isEqual:@"The file contained a MLT high-colour screen, loaded as mono"] );
       [inbox removeObjectAtIndex:messages];
       fprintf( stderr, "host-screen: verified 48K MLT mono diagnostic before delivery\n" );
+      NSString *directory = NSFileManager.defaultManager.currentDirectoryPath;
+      NSString *valid = [directory stringByAppendingPathComponent:@"Screen.SCR"];
+      NSString *invalid = [directory stringByAppendingPathComponent:@"Invalid.scr"];
+      assert( ![worker screenshotScrWrite:valid.fileSystemRepresentation] );
+      assert( [@"short" writeToFile:invalid atomically:YES encoding:NSUTF8StringEncoding error:NULL] );
+      assert( ![worker rzxStartRecording:"screen.rzx" embedSnapshot:1] );
+      [worker openFile:valid.fileSystemRepresentation];
+      assert( !rzx_recording && inbox.count == messages );
+      [worker openFile:invalid.fileSystemRepresentation];
+      assert( inbox.count == messages + 1 && [inbox.lastObject[@"level"] intValue] == FUSE_DIAGNOSTIC_ERROR );
+      [inbox removeLastObject];
+      dispatch_sync( dispatch_get_main_queue(), ^{
+        NSArray *recent = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"];
+        assert( [recent.firstObject isEqual:valid] && ![recent containsObject:invalid] );
+      } );
       assert( [worker screenshotScrRead:"block.tap"] );
       assert( [worker screenshotScrWrite:"missing/test.scr"] && [worker snapshotWrite:"missing/test.szx"] );
       assert( settings_current.tape_traps );

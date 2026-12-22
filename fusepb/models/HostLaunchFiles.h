@@ -7,6 +7,18 @@
 #include "periph.h"
 #include "utils.h"
 
+/* Generic Open must not apply the dedicated screen panel's default-to-SCR
+   policy to unrecognized documents. */
+static inline int
+cocoa_screen_format( libspectrum_id_t type, fuse_screenshot_format *format )
+{
+  switch( type ) {
+  case LIBSPECTRUM_ID_SCREEN_SCR: *format = FUSE_SCREENSHOT_SCR; return 1;
+  case LIBSPECTRUM_ID_SCREEN_MLT: *format = FUSE_SCREENSHOT_MLT; return 1;
+  default: return 0;
+  }
+}
+
 /* Only classify inputs with an unambiguous destination here. A controller
    choice or an unsupported class must go back to the caller, not disappear. */
 static inline cocoa_startup_kind
@@ -15,6 +27,7 @@ cocoa_startup_destination( const cocoa_startup_actions *actions,
 {
   switch( type ) {
   case LIBSPECTRUM_CLASS_SNAPSHOT: return COCOA_START_SNAPSHOT;
+  case LIBSPECTRUM_CLASS_SCREENSHOT: return COCOA_START_SCREEN;
   case LIBSPECTRUM_CLASS_RECORDING: return COCOA_START_PLAYBACK;
   case LIBSPECTRUM_CLASS_TAPE: return COCOA_START_TAPE;
   case LIBSPECTRUM_CLASS_DISK_GENERIC:
@@ -71,6 +84,8 @@ cocoa_stage_launch_file( cocoa_startup_actions *actions, const char *path )
     return FUSE_HOST_OPERATION_MEDIA_ERROR;
   }
   kind = cocoa_startup_destination( actions, file.file_class );
+  if( kind == COCOA_START_SCREEN && !cocoa_screen_format( file.type, &actions->screen_format ) )
+    kind = COCOA_START_COUNT;
   if( file.file_class == LIBSPECTRUM_CLASS_HARDDISK && kind == COCOA_START_COUNT ) {
     kind = COCOA_START_ZXCF;
     actions->automatic_zxcf = 1;

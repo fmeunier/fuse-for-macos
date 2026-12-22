@@ -861,17 +861,32 @@ publish_machine_catalogue( void )
 -(void) openFile:(const char *)filename
 {
   if( ![self canPerformPausedOperation] || !filename ) return;
-  /* Generic Open stops an active RZX before identifying the input. Keep
-     Cocoa's refusal to replace a running session with another replay. */
-  if( rzx_recording || rzx_playback ) {
+  /* Released generic Open omits SCR and MLT. Check file contents only for
+     possible screens or when protecting an active recording or replay. */
+  libspectrum_id_t type = LIBSPECTRUM_ID_UNKNOWN;
+  libspectrum_class_t kind;
+  fuse_screenshot_format format;
+  BOOL active = rzx_recording || rzx_playback;
+  if( libspectrum_identify_file_raw( &type, filename, NULL, 0 ) ||
+      libspectrum_identify_class( &kind, type ) ) return;
+  if( active || kind == LIBSPECTRUM_CLASS_SCREENSHOT || kind == LIBSPECTRUM_CLASS_COMPRESSED ) {
     utils_file file;
     utils_file_init( &file, filename );
-    BOOL refuse = utils_file_identify( &file ) || file.file_class == LIBSPECTRUM_CLASS_RECORDING;
+    BOOL refuse = utils_file_identify( &file ) ||
+                  ( active && file.file_class == LIBSPECTRUM_CLASS_RECORDING );
+    type = file.type;
     utils_file_free( &file );
     if( refuse ) return;
   }
-  fuse_open_request request;
-  fuse_host_operation_result result = fuse_host_open_file( filename, &request );
+  fuse_open_request request = { 0 };
+  fuse_host_operation_result result;
+  if( cocoa_screen_format( type, &format ) ) {
+    /* Preserve generic Open's RZX teardown before changing screen RAM. */
+    if( active && fuse_host_stop_rzx() != FUSE_HOST_OPERATION_OK ) return;
+    result = fuse_host_load_screenshot( format, filename );
+  } else {
+    result = fuse_host_open_file( filename, &request );
+  }
   [self beginMediaChange:result request:request incoming:filename closing:NO];
 }
 
@@ -2552,6 +2567,13 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
   if( result == FUSE_HOST_OPERATION_NEEDS_DECISION && [self presentParkedStartup] )
     return NO;
   BOOL consumed = !startup->actions.pending;
+  const char *screenPath = startup->actions.argument[COCOA_START_SCREEN];
+  if( screenPath && startup->actions.cursor > COCOA_START_SCREEN ) {
+    publish_media_recent( @(screenPath) );
+#ifdef FUSE_COCOA_TRACE_STARTUP
+    fprintf( stderr, "host-execution: loaded startup screen %s\n", screenPath );
+#endif
+  }
   parkedStartup = NULL;
   startup->completion( result );
   discard_parked_startup( startup );

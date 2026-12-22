@@ -130,13 +130,17 @@ def exercise_finder(app, domain, folder, case='normal'):
   for key, value in [('machine', '128' if fallback else '48'), ('sound', '0'), ('autoload', '0'),
                      ('interface1', '1' if fallback else '0')]:
     subprocess.run(['defaults', 'write', domain, key, '-string', value], check=True)
-  tape = folder / ('Launch Tape.tap' if case != 'invalid' else 'Unsupported.bin')
-  tape.write_bytes(b'\x03\x00\xff\x42\xbd' if case != 'invalid' else b'unrecognized media')
+  if case in ('scr', 'mlt'):
+    document = folder / ('Launch Screen.' + case)
+    document.write_bytes(b'\x5a' * 6144 + b'\x47' * (768 if case == 'scr' else 6144))
+  else:
+    document = folder / ('Launch Tape.tap' if case != 'invalid' else 'Unsupported.bin')
+    document.write_bytes(b'\x03\x00\xff\x42\xbd' if case != 'invalid' else b'unrecognized media')
   log = folder / ('finder-output-' + case)
   log.touch()
   try:
     subprocess.run(['open', '-n', '-W', '-a', app, '--stderr', log,
-                    '--env', 'FUSE_TEST_FINDER=' + case, tape], check=True, timeout=30)
+                    '--env', 'FUSE_TEST_FINDER=' + case, document], check=True, timeout=30)
     output = log.read_text()
     print(output, flush=True)
     if case == 'fatal':
@@ -146,6 +150,11 @@ def exercise_finder(app, domain, folder, case='normal'):
     else:
       markers = ('host-execution: launch complete', 'execution: Finder running before normal quit',
                  'execution: Finder quit and autosave passed')
+    if case in ('scr', 'mlt'):
+      markers += ('host-execution: loaded startup screen ',
+                  'execution: Finder screen verified before first turn')
+    if case == 'scr':
+      markers += ('execution: running Finder and Open Recent screen bytes passed',)
     for marker in markers:
       if output.count(marker) != 1:
         raise RuntimeError(f'Finder startup: missing or repeated {marker}')
@@ -209,6 +218,8 @@ def main():
         exercise_hooks(executable, folder)
         exercise_finder(executable.parents[2], domain, folder)
         exercise_finder(executable.parents[2], domain, folder, 'invalid')
+        exercise_finder(executable.parents[2], domain, folder, 'scr')
+        exercise_finder(executable.parents[2], domain, folder, 'mlt')
       for sound in (False, True):
         exercise(executable, sound, folder / ('audio' if sound else 'silent'))
       exercise(executable, False, folder / 'early-break', early_break=True)

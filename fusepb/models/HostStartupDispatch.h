@@ -198,6 +198,8 @@ cocoa_run_startup_action( cocoa_startup_dispatch *dispatch, const char *path,
     return fuse_host_insert_cartridge( FUSE_CARTRIDGE_INTERFACE2, path );
   case COCOA_START_SNAPSHOT:
     return fuse_host_open_file( path, request );
+  case COCOA_START_SCREEN:
+    return fuse_host_load_screenshot( actions->screen_format, path );
   case COCOA_START_TAPE:
     if( !actions->argument[COCOA_START_SNAPSHOT] )
       return fuse_host_open_file( path, request );

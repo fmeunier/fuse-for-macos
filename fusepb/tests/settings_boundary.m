@@ -153,6 +153,8 @@ probe_startup_actions( void )
   COCOA_STARTUP_FIELDS( CHECK_ACTION )
 #undef CHECK_ACTION
   settings_free( &host );
+  assert( !actions.argument[COCOA_START_SCREEN] );
+  settings_set_string( &actions.argument[COCOA_START_SCREEN], "launch.scr" );
   assert( actions.ignored[COCOA_START_PLUS3] && actions.ignored[COCOA_START_DOCK] &&
           actions.ignored[COCOA_START_IF2] && actions.ignored[COCOA_START_RECORD] );
   while( ( argument = cocoa_begin_startup_action( &actions ) ) ) {

@@ -13,9 +13,14 @@ extern NSArray *cocoa_machine_names( void );
 extern BOOL cocoa_video_machine_is_timex_enabled( const char *machine );
 extern unsigned int spectrum_get_frame_count( void );
 extern int tape_present( void );
+extern int fuse_host_copy_memory( size_t start, size_t length, unsigned char *buffer );
 extern unsigned char keyboard_return_values[8];
 extern unsigned char readport_internal( unsigned short port );
 extern int fuse_host_add_custom_pok_trainer( size_t bank, size_t address, int value );
+
+@protocol ScreenDocumentController <NSApplicationDelegate>
+- (void)openRecent:(id)sender;
+@end
 
 @interface PreferencesController : NSWindowController
 - (void)selectPrefPanel:(NSToolbarItem *)item;
@@ -95,7 +100,7 @@ static BOOL audio;
 static BOOL quitting;
 static BOOL earlyBreak, failureProbe, finderProbe;
 static int failureStage, failureAlerts;
-static BOOL finderFallback, finderInvalid, finderFatal;
+static BOOL finderFallback, finderInvalid, finderFatal, finderScreen, finderMLT;
 static unsigned finderAlerts;
 
 static NSModalResponse
@@ -105,6 +110,9 @@ answer_finder_alert( NSAlert *alert, SEL selector )
   fprintf( stderr, "execution: Finder diagnostic: %s\n", alert.informativeText.UTF8String );
   if( finderFatal ) {
     assert( alert.alertStyle == NSAlertStyleCritical && [alert.informativeText containsString:@"48.rom"] );
+  } else if( finderMLT ) {
+    assert( alert.alertStyle == NSAlertStyleInformational );
+    assert( [alert.informativeText containsString:@"MLT high-colour screen, loaded as mono"] );
   } else if( finderFallback ) {
     assert( alert.alertStyle == NSAlertStyleWarning );
     assert( [alert.informativeText containsString:@"128-0.rom"] );
@@ -563,12 +571,42 @@ check_browser_and_exports( void )
   [session unpause];
 }
 
+/* The caller owns a pause so the ROM cannot change RAM between opening
+   a document and checking it. Each route gets a different bitmap. */
+static void
+check_running_screen_open( EmulationSessionController *session )
+{
+  id<ScreenDocumentController> controller = (id)NSApp.delegate;
+  NSString *path = [[NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"] firstObject];
+  assert( [path.lastPathComponent isEqual:@"Launch Screen.scr"] );
+  NSMenuItem *recent = [NSMenuItem new];
+  recent.representedObject = path;
+  for( int i = 0; i < 2; i++ ) {
+    NSMutableData *image = [NSMutableData dataWithLength:6912];
+    memset( image.mutableBytes, 0x31 + i, image.length );
+    assert( [image writeToFile:path atomically:YES] );
+    if( !i ) assert( [controller application:NSApp openFile:path] );
+    else [controller openRecent:recent];
+    NSData *memory = [session mappedMemorySnapshot];
+    assert( [[memory subdataWithRange:NSMakeRange( 0x4000, image.length )] isEqual:image] );
+  }
+  fprintf( stderr, "execution: running Finder and Open Recent screen bytes passed\n" );
+}
+
 static BOOL
 observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
 {
   static unsigned int count, advanced;
   static double previous;
   unsigned int before = spectrum_get_frame_count();
+  if( finderScreen && !previous ) {
+    /* Check the import before the boot ROM starts writing to the display. */
+    unsigned char bytes[6912];
+    assert( !fuse_host_copy_memory( 0x4000, sizeof( bytes ), bytes ) );
+    for( int i = 0; i < 6144; i++ ) assert( bytes[i] == 0x5a );
+    if( !finderMLT ) for( int i = 6144; i < 6912; i++ ) assert( bytes[i] == 0x47 );
+    fprintf( stderr, "execution: Finder screen verified before first turn\n" );
+  }
   BOOL completed = runTurn( worker, selector, frame, budget );
   if( !completed ) return NO;
   assert( ![NSThread isMainThread] );
@@ -581,7 +619,7 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
     previous = hz;
     advanced = count = 0;
   }
-  if( finderProbe ) assert( !!tape_present() == !finderInvalid && !frame );
+  if( finderProbe ) assert( !!tape_present() == !( finderInvalid || finderScreen ) && !frame );
   if( frame != audio ) return YES;
   assert( frame ? !budget : budget > 0 );
   advanced += spectrum_get_frame_count() - before;
@@ -602,6 +640,7 @@ observe_turn( id worker, SEL selector, BOOL frame, unsigned long budget )
       [session pause];
       NSDictionary *active = [session settingsSnapshot];
       assert( [active[@"machine"] isEqual:@"48"] && ![active[@"interface1"] boolValue] );
+      if( finderScreen && !finderMLT ) check_running_screen_open( session );
       [session unpause];
       fprintf( stderr, "execution: Finder running before normal quit\n" );
       /* Terminate from an AppKit turn, not inside the main dispatch queue:
@@ -1051,6 +1090,8 @@ check_panel( NSTimer *timer )
     finderFallback = !strcmp( finder, "fallback" );
     finderInvalid = !strcmp( finder, "invalid" );
     finderFatal = !strcmp( finder, "fatal" );
+    finderMLT = !strcmp( finder, "mlt" );
+    finderScreen = finderMLT || !strcmp( finder, "scr" );
     method_setImplementation( class_getInstanceMethod( NSAlert.class, @selector(runModal) ),
                               (IMP)answer_finder_alert );
   }
@@ -1081,7 +1122,11 @@ check_panel( NSTimer *timer )
         }
         if( finderProbe ) {
           NSDictionary *saved = [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
-          assert( finderAlerts == ( finderFallback || finderInvalid ) );
+          assert( finderAlerts == ( finderFallback || finderInvalid || finderMLT ) );
+          if( finderScreen ) {
+            NSString *name = finderMLT ? @"Launch Screen.mlt" : @"Launch Screen.scr";
+            assert( [[saved[@"recentsnapshots"] firstObject] hasSuffix:name] );
+          }
           assert( [saved[@"machine"] isEqual:( finderFallback ? @"128" : @"48" )] );
           assert( [saved[@"interface1"] boolValue] == finderFallback );
           assert( [saved[@"rom480"] isEqual:@"48.rom"] && ![saved[@"sound"] boolValue] );
