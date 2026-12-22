@@ -188,6 +188,7 @@ answer_media( NSAlert *alert, SEL selector )
       strstr( mode, "-disk-" ) ? @"current disk" : @"current tape";
     assert( [alert.messageText containsString:subject] && !save_questions++ );
     if( strstr( mode, "-cancel" ) ) return NSAlertThirdButtonReturn;
+    if( strstr( mode, "-named-eject-save" ) ) return NSAlertFirstButtonReturn;
     if( strstr( mode, "-only" ) || strstr( mode, "-new" ) || strstr( mode, "-eject" ) )
       return NSAlertSecondButtonReturn;
     return NSAlertFirstButtonReturn;
@@ -262,6 +263,10 @@ answer_mapping( NSAlert *alert, SEL selector )
           return strstr( mode, "-panel" ) ? nil : @(getenv( "FUSE_TEST_SAVE" ));
         }
         if( !strncmp( mode, "swap-", 5 ) ) {
+          if( !strcmp( mode, "swap-mdr-named-new" ) && close_panels == 1 ) {
+            close_panels++;
+            return nil; /* Cancel the fresh cartridge's first Save. */
+          }
           assert( !close_panels++ && strcmp( mode, "swap-disk-save" ) );
           if( strstr( mode, "-panel" ) ) return nil;
         }
@@ -467,6 +472,29 @@ prepare_dirty_mmc( BOOL zx )
 
 /* Observe the real reply delivery, including a fresh ID for a second
    question. Only alert and save-panel responses are supplied by the test. */
+/* Save As must establish a reusable destination without remounting. The
+   panel stub rejects a second chooser, including during replacement/Quit. */
+static void
+prepare_new_microdrive( Emulator *worker, const char *mode )
+{
+  [worker if1MdrNew:1];
+  if( strstr( mode, "-named-" ) ) {
+    NSString *path = @(getenv( "FUSE_TEST_SAVE" ));
+    [worker if1MdrCartSave:1 saveAs:YES];
+    NSData *original = [NSData dataWithContentsOfFile:path];
+    assert( original.length && close_panels == 1 );
+    [worker if1MdrWriteProtect:1 inDrive:1];
+    [worker if1MdrCartSave:1 saveAs:NO];
+    NSData *changed = [NSData dataWithContentsOfFile:path];
+    assert( changed.length == original.length && ![changed isEqual:original] );
+    assert( close_panels == 1 && !unlink( path.fileSystemRepresentation ) );
+    /* The pending operation must recreate the file at that same path. */
+    [worker if1MdrWriteProtect:0 inDrive:1];
+  } else {
+    [worker if1MdrWriteProtect:1 inDrive:1];
+  }
+}
+
 static void
 check_quit( Emulator *worker, const char *mode )
 {
@@ -479,8 +507,7 @@ check_quit( Emulator *worker, const char *mode )
     [worker diskInsertNew:0];
     disk_drive_find( FUSE_DISK_CONTROLLER_PLUS3, 0 )->fdd->disk.dirty = 1;
   } else if( strstr( mode, "-mdr" ) ) {
-    [worker if1MdrNew:1];
-    [worker if1MdrWriteProtect:1 inDrive:1];
+    prepare_new_microdrive( worker, mode );
   } else if( strstr( mode, "mmc-" ) ) prepare_dirty_mmc( !!strstr( mode, "-zxmmc" ) );
   [worker unpause];
 
@@ -723,6 +750,12 @@ check_runtime_change( Emulator *worker, const char *mode )
       if( kept ) assert( info->modified && info->write_protected && !info->filename );
       else if( !fresh && !eject ) assert( info->filename && !strcmp( info->filename, incoming ) );
       fuse_microdrive_info_free( info );
+      if( !strcmp( mode, "swap-mdr-named-new" ) ) {
+        [owner pause];
+        [owner if1MdrCartSave:1 saveAs:NO];
+        assert( close_panels == 2 && access( getenv( "FUSE_TEST_SAVE" ), F_OK ) != 0 );
+        [owner unpause];
+      }
     }
     assert( [owner runWorkerFrame:YES budget:0] );
     fprintf( stderr, "host-rom-engine: %s passed (runtime media)\n", mode );
@@ -756,8 +789,14 @@ check_runtime_change( Emulator *worker, const char *mode )
     else if( eject ) [worker diskEject:0];
     else [worker diskInsert:incoming inDrive:0];
   } else {
-    [worker if1MdrNew:1];
-    [worker if1MdrWriteProtect:1 inDrive:1];
+    prepare_new_microdrive( worker, mode );
+    if( strstr( mode, "-named-" ) ) {
+      /* Explicit Save As precedes the operation under test. */
+      dispatch_sync( dispatch_get_main_queue(), ^{
+        previousRecents = [NSUserDefaults.standardUserDefaults arrayForKey:@"recentsnapshots"];
+        assert( [previousRecents.firstObject isEqual:@(getenv( "FUSE_TEST_SAVE" ))] );
+      } );
+    }
     if( fresh ) [worker if1MdrNew:1];
     else if( eject ) [worker if1MdrCartEject:1];
     else [worker if1MdrInsert:incoming inDrive:1];
@@ -1696,7 +1735,7 @@ probe_host_rom_init( int argc, char **argv )
                                         ( closing && strcmp( mode, "close-tape-quiet" ) ) ||
                                         ( sides && strcmp( mode, "sides-quiet" ) ) ) );
   assert( native.emulation_speed == 117 );
-  BOOL mdr = !strcmp( mode, "mdr" ) || !strcmp( mode, "mdr-full" ) || !strncmp( mode, "swap-mdr-", 9 ) || !strcmp( mode, "quit-mdr-save" );
+  BOOL mdr = !strcmp( mode, "mdr" ) || !strcmp( mode, "mdr-full" ) || !strncmp( mode, "swap-mdr-", 9 ) || !strncmp( mode, "quit-mdr-", 9 );
   BOOL endpoints = !strncmp( mode, "endpoints", 9 );
   native.interface1 = optional || guarded || mdr || endpoints;
   BOOL fixture = !strcmp( mode, "snapshot-fixture" ) || !strcmp( mode, "external-fixture" );

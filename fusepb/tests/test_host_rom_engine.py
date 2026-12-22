@@ -37,7 +37,7 @@ def main():
                    'replay-panel-quiet', 'replay-panel-quit', 'startup-actions', 'launch-path',
                    'document-empty', 'document-open',
                    'quit-clean', 'quit-tape-save', 'quit-tape-panel', 'quit-tape-failure',
-                   'quit-tape-quiet', 'quit-disk-cancel', 'quit-mdr-save',
+                   'quit-tape-quiet', 'quit-disk-cancel', 'quit-mdr-save', 'quit-mdr-named-save',
                    'quit-divmmc-save', 'quit-zxmmc-save',
                    'interactive-open', 'interactive-cancel', 'interactive-quiet',
                    'interactive-movie', 'interactive-movie-cancel', 'interactive-movie-failure',
@@ -55,7 +55,8 @@ def main():
                    'swap-tape-save', 'swap-tape-cancel', 'swap-tape-failure',
                    'swap-disk-save', 'swap-disk-only', 'swap-disk-panel', 'swap-disk-failure',
                    'swap-disk-new', 'swap-disk-eject', 'swap-mdr-save', 'swap-mdr-cancel',
-                   'swap-mdr-failure', 'swap-mdr-new', 'swap-mdr-eject',
+                   'swap-mdr-failure', 'swap-mdr-new', 'swap-mdr-eject', 'swap-mdr-named-save',
+                   'swap-mdr-named-new', 'swap-mdr-named-eject-save',
                    'close-tape-clean', 'close-tape-quiet', 'close-tape-save', 'close-tape-discard',
                    'close-tape-cancel', 'close-tape-panel', 'close-tape-failure', 'close-tape-quit',
                    'dirty-zxcf-save', 'dirty-zxcf-discard', 'dirty-zxcf-cancel',
@@ -117,7 +118,7 @@ def main():
             command.append('--no-joyprompt' if mode.endswith('-quiet') else '--joyprompt')
         runtime_storage = mode.startswith(('swap-zxcf-', 'swap-divmmc-', 'swap-zxmmc-',
                                            'quit-divmmc-', 'quit-zxmmc-'))
-        if mode == 'quit-mdr-save':
+        if mode.startswith('quit-mdr-'):
           override.write_bytes(bytes(8192))
           command.append('--rominterfacei=' + str(override))
           env['FUSE_TEST_SAVE'] = str(work / 'saved.mdr')
@@ -295,7 +296,7 @@ def main():
               raise RuntimeError('Expected a disk geometry diagnostic')
           elif saved.exists() != mode.endswith('-save') or (saved.exists() and not saved.stat().st_size):
             raise RuntimeError(f'{mode}: wrong outgoing save result')
-        if mode == 'quit-mdr-save' and not Path(env['FUSE_TEST_SAVE']).stat().st_size:
+        if mode.startswith('quit-mdr-') and not Path(env['FUSE_TEST_SAVE']).stat().st_size:
           raise RuntimeError('Empty Microdrive save')
         if mode.startswith(('dirty-tape-', 'close-tape-', 'swap-tape-', 'quit-tape-', 'quit-disk-')):
           if mode.endswith('-save') or mode == 'quit-disk-cancel':

@@ -43,6 +43,21 @@ static char *utils_safe_strdup(const char *s) { return s ? strdup(s) : NULL; }
 '''
 
 MIDDLE = r'''
+/* Exercise the worker against the actual writer on both layouts. The host
+   returns a separate filename copy, not a borrowed drive pointer. */
+typedef struct { int available, inserted; char *filename; } fuse_microdrive_info;
+#define FUSE_HOST_OPERATION_OK 0
+static int fuse_host_copy_microdrive_info(int drive, fuse_microdrive_info **info) {
+  *info = malloc(sizeof(**info));
+  **info = (fuse_microdrive_info){1, 1, utils_safe_strdup(microdrive[drive].filename)};
+  return 0;
+}
+static void fuse_microdrive_info_free(fuse_microdrive_info *info) {
+  free(info->filename); free(info);
+}
+static int fuse_host_save_microdrive(int drive, const char *path) {
+  return if1_mdr_write(drive, path);
+}
 static int tape_write(const char *name) { return fail_write; }
 static char *cocoaui_savepanel_get_filename(NSString *title, NSArray *types) {
   assert(pause_count > 0); chooser_count++;
@@ -60,7 +75,12 @@ static char *cocoaui_savepanel_get_filename(NSString *title, NSArray *types) {
 - (void)pause { pause_count++; }
 - (void)unpause { assert(pause_count > 0); pause_count--; }
 @end
-@interface TestController : NSObject { @public NSMutableArray *recents; }
+@interface TestController : NSObject {
+@public
+  NSMutableArray *recents;
+  NSString *microdriveTargets[8];
+  uint64_t microdriveGeneration[8];
+}
 - (int)tapeWrite;
 - (int)if1MdrWrite:(int)which saveAs:(bool)saveas;
 - (void)addRecentSnapshotWithString:(NSString *)file;
@@ -70,6 +90,7 @@ static BOOL tapeDirty;
 static void fuse_emulation_pause(void) { pause_count++; }
 static void fuse_emulation_unpause(void) { pause_count--; }
 @implementation TestController
+- (BOOL)canPerformPausedOperation { return pause_count > 0; }
 - (NSString *)chooseDiskPath:(NSString *)title types:(NSArray *)types {
   assert(pause_count > 0); chooser_count++;
   return selected ? @(selected) : nil;
@@ -84,25 +105,41 @@ int main(void) {
   @autoreleasepool {
     TestController *c = [TestController new]; c->recents = [NSMutableArray new];
     /* CHECK_ROUTING */
-    selected = "first.mdr";
-    assert(![c if1MdrWrite:0 saveAs:YES]);
-    assert(!strcmp(microdrive[0].filename, "first.mdr"));
+    pause_count = 1;
+    selected = "failed-first.mdr"; fail_write = 1;
+    [c if1MdrCartSave:0 saveAs:YES];
+    assert(!microdrive[0].filename && !c->microdriveTargets[0] && !c->recents.count);
+    fail_write = 0; selected = "first.mdr";
+    [c if1MdrCartSave:0 saveAs:YES];
+    assert(microdrive[0].filename ? !strcmp(microdrive[0].filename, "first.mdr") :
+           [c->microdriveTargets[0] isEqual:@"first.mdr"]);
     assert(!strcmp(written, "first.mdr") && [c->recents count] == 1);
     selected = NULL; chooser_count = 0;
-    assert(![c if1MdrWrite:0 saveAs:NO]);
+    written[0] = 0;
+    [c if1MdrCartSave:0 saveAs:NO];
     assert(chooser_count == 0 && !strcmp(written, "first.mdr"));
     assert([c->recents count] == 1);
     selected = "second.mdr";
-    assert(![c if1MdrWrite:0 saveAs:YES]);
-    assert(!strcmp(microdrive[0].filename, "second.mdr"));
+    [c if1MdrCartSave:0 saveAs:YES];
+    assert(!strcmp(written, "second.mdr"));
     assert([c->recents count] == 2);
     fail_write = 1; selected = "failure.mdr";
-    assert([c if1MdrWrite:0 saveAs:YES]);
-    assert(!strcmp(microdrive[0].filename, "second.mdr"));
+    [c if1MdrCartSave:0 saveAs:YES];
     assert([c->recents count] == 2);
-    fail_write = 0;
-    selected = NULL; assert([c if1MdrWrite:0 saveAs:YES]);
-    assert(!strcmp(microdrive[0].filename, "second.mdr"));
+    fail_write = 0; selected = NULL;
+    [c if1MdrCartSave:0 saveAs:YES];
+    chooser_count = 0; written[0] = 0;
+    [c if1MdrCartSave:0 saveAs:NO];
+    assert(!chooser_count && !strcmp(written, "second.mdr"));
+    [c forgetMicrodriveTarget:0];
+    assert(pause_count == 1);
+    pause_count = 0;
+    /* The pinned nested callback still handles named saves and cancellation. */
+    microdrive[1].filename = strdup("named.mdr");
+    assert(![c if1MdrWrite:1 saveAs:NO] && !strcmp(written, "named.mdr"));
+    assert([c if1MdrWrite:1 saveAs:YES]);
+    assert(!strcmp(microdrive[1].filename, "named.mdr"));
+    free(microdrive[1].filename);
     assert(pause_count == 0);
     selected = "tape.tzx"; fail_write = 1;
     assert([c tapeWrite] && [c->recents count] == 2);
@@ -156,7 +193,9 @@ def main():
   nested = function(worker, '-(int) tapeWrite\n').replace('-(int) tapeWrite', '-(int) nestedTapeWrite')
   harness = (PREFIX + routing + '\n' + function(core, 'int\nif1_mdr_write(') + MIDDLE +
              function(controller, '-(int) tapeWrite\n') + '\n' +
-             nested + '\n' + function(worker, '-(int) if1MdrWrite:') +
+             nested + '\n' + function(worker, '-(int) if1MdrWrite:') + '\n' +
+             function(worker, '-(void) forgetMicrodriveTarget:') + '\n' +
+             function(worker, '-(void) if1MdrCartSave:') +
              SUFFIX.replace('    /* CHECK_ROUTING */', '\n'.join(checks)))
   with tempfile.TemporaryDirectory(prefix='fuse-menu-saves-') as directory:
     path = pathlib.Path(directory) / 'test.m'

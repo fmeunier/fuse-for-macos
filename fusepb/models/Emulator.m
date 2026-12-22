@@ -363,12 +363,24 @@ copy_native_drive( int slot, fuse_disk_drive_info **info )
   return result == FUSE_HOST_OPERATION_OK;
 }
 
+/* Fuse 1.10.2 can write an unnamed cartridge without retaining the path.
+   Remember only that missing destination. A successful New invalidates
+   it even when both the old and new cartridges are unnamed. */
+-(void) forgetMicrodriveTarget:(int)slot
+{
+  [microdriveTargets[slot] release];
+  microdriveTargets[slot] = nil;
+  microdriveGeneration[slot]++;
+}
+
 -(NSDictionary *) cartridgeMenus
 {
   unsigned inserted = 0, protected = 0, available = 0;
   for( int i = 0; i < 8; i++ ) {
     fuse_microdrive_info *info = NULL;
     if( fuse_host_copy_microdrive_info( i, &info ) != FUSE_HOST_OPERATION_OK ) return nil;
+    if( microdriveTargets[i] && ( !info->inserted || info->filename ) )
+      [self forgetMicrodriveTarget:i];
     if( info->available ) available |= 1u << i;
     if( info->available && info->inserted ) {
       inserted |= 1u << i;
@@ -646,6 +658,7 @@ publish_machine_catalogue( void )
   [quitPreferences release];
   quitPreferences = nil;
   pendingQuitID = 0;
+  for( int i = 0; i < 8; i++ ) [self forgetMicrodriveTarget:i];
   [publishedMediaMenus release];
   publishedMediaMenus = nil;
   [pendingDocuments release];
@@ -1051,9 +1064,13 @@ publish_media_recent( NSString *path )
   case RuntimeDiskMerge:
     result = fuse_host_answer_disk_merge( identifier, merge );
     break;
-  case RuntimeMicrodriveSave:
-    result = fuse_host_answer_microdrive_eject( identifier, choice, path.fileSystemRepresentation );
+  case RuntimeMicrodriveSave: {
+    NSString *target = path;
+    if( !target && choice == FUSE_MEDIA_DECISION_SAVE ) target = microdriveTargets[pendingMicrodriveSlot];
+    result = fuse_host_answer_microdrive_eject( identifier, choice, target.fileSystemRepresentation );
+    if( result == FUSE_HOST_OPERATION_OK ) [self forgetMicrodriveTarget:pendingMicrodriveSlot];
     break;
+  }
   case RuntimeStorageSave:
     /* Save commits the attached backing, never a new path. */
     if( path ) return NO;
@@ -1531,6 +1548,12 @@ apply_adapter_edits( NSDictionary *edits )
   if( result == FUSE_HOST_OPERATION_NEEDS_DECISION ) {
     decisionPending = YES;
     pendingQuitID = request.id;
+    pendingMicrodriveSlot = -1;
+    if( request.media == FUSE_QUIT_MICRODRIVE && !request.has_save_target &&
+        microdriveTargets[request.slot] ) {
+      pendingMicrodriveSlot = request.slot;
+      request.has_save_target = 1;
+    }
     [self stopEmulationTimer];
     BOOL confirm = settings_current.confirm_actions;
     dispatch_async( dispatch_get_main_queue(), ^{
@@ -1571,8 +1594,14 @@ apply_adapter_edits( NSDictionary *edits )
   if( !decisionPending || !identifier || pendingQuitID != identifier || fuse_exiting || machineFailure )
     return NO;
   fuse_quit_request next;
+  NSString *target = path;
+  if( pendingMicrodriveSlot >= 0 && !target && choice == FUSE_MEDIA_DECISION_SAVE )
+    target = microdriveTargets[pendingMicrodriveSlot];
   fuse_host_operation_result result = fuse_host_answer_quit( identifier, choice,
-                                                            path.fileSystemRepresentation, &next );
+                                                            target.fileSystemRepresentation, &next );
+  if( pendingMicrodriveSlot >= 0 && ( result == FUSE_HOST_OPERATION_NEEDS_DECISION ||
+                                      result == FUSE_HOST_OPERATION_READY_TO_SHUT_DOWN ) )
+    [self forgetMicrodriveTarget:pendingMicrodriveSlot];
   if( result == FUSE_HOST_OPERATION_BUSY || result == FUSE_HOST_OPERATION_INVALID_ARGUMENT ) return NO;
   if( path && choice == FUSE_MEDIA_DECISION_SAVE &&
       ( result == FUSE_HOST_OPERATION_NEEDS_DECISION || result == FUSE_HOST_OPERATION_READY_TO_SHUT_DOWN ) )
@@ -2009,14 +2038,20 @@ apply_adapter_edits( NSDictionary *edits )
   if( ![self canPerformPausedOperation] ) return;
   fuse_microdrive_info *info = NULL;
   if( fuse_host_copy_microdrive_info( slot, &info ) != FUSE_HOST_OPERATION_OK ) return;
-  BOOL named = info->filename != NULL;
+  if( microdriveTargets[slot] && ( !info->inserted || info->filename ) )
+    [self forgetMicrodriveTarget:slot];
+  BOOL named = info->filename != NULL || microdriveTargets[slot] != nil;
   fuse_microdrive_info_free( info );
   fuse_media_decision_id identifier = 0;
   fuse_host_operation_result result = filename ? fuse_host_insert_microdrive( slot, filename, &identifier ) :
     eject ? fuse_host_eject_microdrive( slot, &identifier ) : fuse_host_new_microdrive( slot, &identifier );
   cocoa_invalidate_media_menus();
-  if( result == FUSE_HOST_OPERATION_OK && filename ) publish_media_recent( @(filename) );
+  if( result == FUSE_HOST_OPERATION_OK ) {
+    [self forgetMicrodriveTarget:slot];
+    if( filename ) publish_media_recent( @(filename) );
+  }
   if( result != FUSE_HOST_OPERATION_NEEDS_DECISION ) return;
+  pendingMicrodriveSlot = slot;
   pendingMediaPath = filename ? [@(filename) copy] : nil;
   pendingMediaID = identifier;
   pendingMediaQuestion = RuntimeMicrodriveSave;
@@ -2062,14 +2097,23 @@ apply_adapter_edits( NSDictionary *edits )
   if( ![self canPerformPausedOperation] ||
       fuse_host_copy_microdrive_info( drive, &info ) != FUSE_HOST_OPERATION_OK ) return;
   if( info->available && info->inserted ) {
-    if( !saveas && info->filename ) {
-      fuse_host_save_microdrive( drive, NULL );
+    NSString *fallback = info->filename ? nil : microdriveTargets[drive];
+    if( !saveas && ( info->filename || fallback ) ) {
+      fuse_host_save_microdrive( drive, fallback.fileSystemRepresentation );
     } else {
+      uint64_t generation = microdriveGeneration[drive];
       NSString *title = [NSString stringWithFormat:@"Write Microdrive Cartridge %i As", drive + 1];
       NSString *path = [proxy_session chooseDiskPath:title types:@[ @"mdr" ]];
-      if( path && [self canPerformPausedOperation] &&
-          fuse_host_save_microdrive( drive, path.fileSystemRepresentation ) == FUSE_HOST_OPERATION_OK )
+      if( path && [self canPerformPausedOperation] && generation == microdriveGeneration[drive] &&
+          fuse_host_save_microdrive( drive, path.fileSystemRepresentation ) == FUSE_HOST_OPERATION_OK ) {
+        [self forgetMicrodriveTarget:drive];
+        fuse_microdrive_info *saved = NULL;
+        if( fuse_host_copy_microdrive_info( drive, &saved ) == FUSE_HOST_OPERATION_OK ) {
+          if( saved->inserted && !saved->filename ) microdriveTargets[drive] = [path copy];
+          fuse_microdrive_info_free( saved );
+        }
         [proxy_session diskSaved:path];
+      }
     }
   }
   fuse_microdrive_info_free( info );
