@@ -12,14 +12,10 @@ $ gem install jekyll bundler
 
 Full build instructions:
 
-Clone the repository and initialise the submodule:
+Clone the repository. Fuse and libspectrum are included:
 
-  git clone --recurse-submodules git@github.com:fmeunier/fuse-for-macos.git
+  git clone git@github.com:fmeunier/fuse-for-macos.git
   cd fuse-for-macos
-
-If you already cloned without submodules, initialise just `fuse` with:
-
-  git submodule update --init fuse
 
 Build everything in one step:
 
@@ -30,7 +26,7 @@ importer, and the staged Unix library dependencies used by the application.
 
 Repository layout notes:
 
-- `fuse/` is the upstream emulator source submodule
+- `fusepb/deps/fuse/` is the unmodified upstream emulator release
 - `fusepb/` is the top-level macOS wrapper/app tree
 - plugin source lives in-tree under `fusepb/plugins/`
 - staged managed dependencies live under `fusepb/deps/`
@@ -71,8 +67,8 @@ disables saving preferences and allows the tests' own synthetic ROM fixtures
 without changing normal bundle-only ROM lookup. No optional firmware download
 is required; these mapping checks do not replace testing real peripheral ROMs.
 
-`make test-host-reference` exports the `fuse-1.10.2` tag into a temporary
-workspace and runs upstream host lifecycle, operation and sound checks with the
+`make test-host-reference` copies the vendored Fuse release into a temporary
+workspace, verifies it and runs upstream lifecycle, operation and sound checks with the
 staged libspectrum. It also checks the worker debugger and asynchronous
 Foundation snapshot delivery against that core. It needs Autotools, pkg-config
 and GLib; it tests the null frontend, not the interactive Cocoa panel. Run `python3 fusepb/tests/test_host_reference.py --keep`
@@ -188,49 +184,30 @@ Then verify with:
 
 Updating Fuse upstream
 
-`fuse/` is a separate Git repository tracked as a submodule, not a subtree.
-Merge upstream releases inside `fuse/` so their history remains intact. The
-submodule's `upstream` remote points to the Fuse source repository; configure
-it if your clone does not have it:
+Fuse is a squashed subtree at `fusepb/deps/fuse`. Keep it identical to a
+released tag. Configure a remote only when updating the dependency:
 
-  cd fuse
-  git remote add upstream git@github.com:fuse-emulator/fuse.git
-  cd ..
+  git remote add fuse-upstream git@github.com:fuse-emulator/fuse.git
 
-For a new release, start with clean working trees in both repositories (commit
-or set aside unrelated changes first). Replace `<version>` with the release
-number, for example `1.10.1`:
+From a clean integration branch at the repository root, replace `<version>`
+with the release number. Verify the tag and compare the imported tree:
 
-  cd fuse                         # from the superproject root
-  git fetch upstream --tags
-  git switch master
-  git switch -c merge-fuse-<version>
-  git merge fuse-<version>        # preserve upstream history; do not squash
+  git fetch fuse-upstream tag fuse-<version>
+  git subtree merge --prefix=fusepb/deps/fuse --squash fuse-<version>^{commit}
+  test "$(git rev-parse HEAD:fusepb/deps/fuse)" = "$(git rev-parse fuse-<version>^{tree})"
 
-Resolve conflicts without losing the macOS changes. Review upstream API,
-generator, build, and resource changes against the Cocoa code in `fusepb/`;
-make and commit any required macOS adaptations on the integration branch.
-Regenerate derived files from their source inputs where needed. This patched
-`fuse/` submodule is not independently runnable; verify the integration using
-the canonical macOS build from the superproject root:
+Review upstream APIs, generators and resources. Keep all Mac adaptations
+outside the subtree. Update the release identity and independent test inputs
+in fusepb/tests/test_host_reference.py and test_settings_release.py after
+reviewing the changes. Verify from a clean clone without upstream refs:
 
   make fuse
-
-If you are still inside `fuse/`, use `make -C .. fuse` instead. Running
-`make fuse` there is not the Cocoa build and may invoke an implicit C rule
-without the required generated headers.
-
-Then finish the submodule integration (from `fuse/`):
-
-  git switch master
-  git merge --no-ff merge-fuse-<version>
-  git push origin master
-
-The superproject records only the resulting submodule commit, not the Fuse
-source changes themselves. Return to the superproject root, review the `fuse`
-gitlink and any necessary `fusepb/` changes, rerun `make fuse` and relevant
-macOS tests, then commit and push the superproject. Push the submodule first: otherwise the
-superproject may refer to a Fuse commit other clones cannot fetch.
+  make test
+  make test-core
+  make test-host-reference
+  make test-host-rom
+  make test-worker-execution
+  make test-host-execution
 
 If you have any problems you can email me at fredm@spamcop.net, and I look
 forward to your patches and bug fixes!

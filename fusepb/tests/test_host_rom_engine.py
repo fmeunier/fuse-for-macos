@@ -13,7 +13,8 @@ from test_worker_execution import ROOT, build
 def main():
   pb = ROOT / 'fusepb'
   deps = pb / 'build/Fuse.build/DerivedSources/deps'
-  includes = [pb, pb / 'models', pb / 'views', ROOT / 'fuse', ROOT / 'fuse/ui', ROOT / 'fuse/machines',
+  core = pb / 'deps/fuse'
+  includes = [pb, pb / 'models', pb / 'views', core, core / 'ui', core / 'machines',
               deps / 'libgcrypt-prefix/include', deps / 'libgpg-error-prefix/include']
   with tempfile.TemporaryDirectory(prefix='fuse-host-rom-engine-') as directory:
     folder = Path(directory)

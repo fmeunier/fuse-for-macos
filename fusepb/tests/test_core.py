@@ -27,7 +27,7 @@ def main():
     fixtures.mkdir()
     environment = os.environ.copy()
     environment.update(HOME=str(home), CFFIXED_USER_HOME=str(home),
-                       FUSE_TEST_SRCDIR=str(ROOT / "fuse"), NSUnbufferedIO="YES")
+                       FUSE_TEST_SRCDIR=str(ROOT / "fusepb/deps/fuse"), NSUnbufferedIO="YES")
     try:
       result = subprocess.run([
         str(executable), "--no-sound", "--no-autosave-settings",

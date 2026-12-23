@@ -33,18 +33,7 @@ RELEASE_DIGEST = '4fe37e5baeb1fd74e194a28dee95c02ac87c18f4b0fe857d93f122f82ca5ed
 
 
 def copy_release(source, export):
-  upstream = ROOT / 'fuse'
-  if export is None and (upstream / '.git').exists():
-    # Transitional fork checkout only. The release tree is reachable from
-    # the merge even without tags. A shallow fork can supply --release-source.
-    source.mkdir()
-    with subprocess.Popen(['git', 'archive', RELEASE_TREE], cwd=upstream,
-                          stdout=subprocess.PIPE) as archive:
-      subprocess.run(['tar', '-xf', '-', '-C', source], stdin=archive.stdout, check=True)
-      if archive.wait():
-        raise subprocess.CalledProcessError(archive.returncode, archive.args)
-  else:
-    shutil.copytree(export or upstream, source, symlinks=True)
+  shutil.copytree(export or ROOT / 'fusepb/deps/fuse', source, symlinks=True)
 
   # Pin paths, executable bits and bytes independently of Git metadata.
   digest = hashlib.sha256()
@@ -79,8 +68,6 @@ def check_projection(report):
 
 
 def projection(source, generated, deps, includes):
-  # Compile each projection in its own process: no records or object files
-  # can be exchanged across the two distinct settings_info layouts.
   pb = ROOT / 'fusepb'
   binary = generated / 'projection'
   report = generated / 'projection.plist'
@@ -93,12 +80,11 @@ def projection(source, generated, deps, includes):
   link = [*libs, '-liconv', '-lbz2', '-lz', '-framework', 'Cocoa']
   run([*compile_flags, pb / 'tests/settings_projection.m', *link, '-o', binary], cwd=generated)
   run([binary, report], cwd=generated)
-  if source != ROOT / 'fuse':
-    boundary = generated / 'settings-boundary'
-    run([*compile_flags, source / 'fuse-config.c', pb / 'models/SettingsDraft.m',
-         pb / 'tests/settings_boundary.m', pb / 'tests/worker_settings.m',
-         pb / 'tests/worker_rom.m', *link, '-o', boundary], cwd=generated)
-    run([boundary], cwd=generated)
+  boundary = generated / 'settings-boundary'
+  run([*compile_flags, source / 'fuse-config.c', pb / 'models/SettingsDraft.m',
+       pb / 'tests/settings_boundary.m', pb / 'tests/worker_settings.m',
+       pb / 'tests/worker_rom.m', *link, '-o', boundary], cwd=generated)
+  run([boundary], cwd=generated)
   check_projection(plistlib.loads(report.read_bytes()))
 
 
@@ -143,11 +129,6 @@ def check_core_generation(source, deps, jobs):
          generated / 'options.m'], cwd=wrapper)
     run([*make, '-q', *targets], cwd=wrapper)
     assert not any((wrapper / name).exists() for name in ('generated', 'options.h', 'settings.h'))
-    if (ROOT / 'fuse/.git').exists():
-      pinned = source.parent / 'pinned-generated'
-      run(['make', '-j' + str(jobs), 'CORE_GEN_DIR=' + str(pinned), 'options-generated',
-           'settings-generated'], cwd=ROOT / 'fusepb')
-      projection(ROOT / 'fuse', pinned, deps, includes)
     projection(source, generated, deps, includes)
     print('settings: 267 registered keys and 254 reset/readback values match', flush=True)
   finally:

@@ -295,6 +295,7 @@ def main():
   parser.add_argument("--controller", type=pathlib.Path,
                       default=ROOT / "fusepb/models/Emulator.m")
   args = parser.parse_args()
+  core = ROOT / "fusepb/deps/fuse"
   build = ROOT / "fusepb/build/Fuse.build"
   deps = build / "DerivedSources/deps"
   generated = build / "Deployment/Fuse.build/DerivedSources/generated"
@@ -319,8 +320,8 @@ def main():
       "xcrun", "clang", "-g", "-O1", "-flto", "-fsanitize=address",
       "-fno-omit-frame-pointer", "-fobjc-exceptions", "-Wl,-dead_strip",
       "-I" + str(generated), "-I" + str(spectrum / "include"), "-I" + str(ROOT / "fusepb"),
-      "-I" + str(ROOT / "fuse"), "-I" + str(ROOT / "fuse/peripherals/disk"),
-      str(harness), *[str(ROOT / "fuse" / p) for p in sources],
+      "-I" + str(core), "-I" + str(core / "peripherals/disk"),
+      str(harness), *[str(core / p) for p in sources],
       str(spectrum / "lib/libspectrum.a"),
       str(deps / "libgcrypt-prefix/lib/libgcrypt.a"),
       str(deps / "libgpg-error-prefix/lib/libgpg-error.a"),

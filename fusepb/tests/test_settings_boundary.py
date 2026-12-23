@@ -25,8 +25,8 @@ def main():
                                    'settings-cocoa-header.pl', 'settings-cocoa.pl',
                                    'settings-preferences.pl', 'settings-startup.pl')]
   core_inputs = [PB / 'SettingsCore.c', GENERATED / 'settings_core.inc', GENERATED / 'settings.h']
-  core_inputs += [PB.parent / 'fuse' / name for name in ('settings.pl', 'ui/options.dat')]
-  inputs += [PB.parent / 'fuse' / name for name in ('settings.dat', 'settings-header.pl', 'ui/options.dat')]
+  core_inputs += [PB / 'deps/fuse' / name for name in ('settings.pl', 'ui/options.dat')]
+  inputs += [PB / 'deps/fuse' / name for name in ('settings.dat', 'settings-header.pl', 'ui/options.dat')]
   draft_inputs = [PB / 'models' / name for name in ('SettingsDraft.h', 'SettingsDraft.m')]
   if (not all(p.exists() for p in objects + inputs + core_inputs + draft_inputs) or
       any(p.stat().st_mtime_ns > objects[-1].stat().st_mtime_ns for p in draft_inputs) or
@@ -42,7 +42,7 @@ def run_boundary(directory, objects):
                ('libspectrum', 'libgcrypt', 'libgpg-error')]
   binary = directory / 'settings-boundary'
   subprocess.run(['xcrun', 'clang', '-Wall', '-Werror', '-Wl,-dead_strip',
-                  '-I', GENERATED, '-I', PB, '-I', PB / 'models', '-I', PB.parent / 'fuse',
+                  '-I', GENERATED, '-I', PB, '-I', PB / 'models', '-I', PB / 'deps/fuse',
                   '-I', DEPS / 'libgcrypt-prefix/include', '-I', DEPS / 'libgpg-error-prefix/include',
                   Path(__file__).with_name('settings_boundary.m'),
                   Path(__file__).with_name('worker_settings.m'),

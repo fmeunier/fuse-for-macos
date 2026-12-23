@@ -1,23 +1,22 @@
 # AGENTS.md
 This repository builds the macOS Cocoa port of Fuse for Apple Silicon.
 Primary areas:
-- `fuse/`: upstream emulator core and most C code
+- `fusepb/deps/fuse/`: unmodified upstream emulator release
 - `fusepb/`: macOS app wrapper, Xcode project, plugins, and staged deps
 Use this file as the main root-level guide.
-Also read `fuse/AGENTS.md` when changing upstream emulator code.
+Keep Mac changes outside the vendor trees. Follow README for release imports.
 
 ## Rules Sources
-- Main style reference: `fuse/hacking/coding_style.txt`
-- Useful upstream context: `fuse/AGENTS.md`
+- Main style reference: `fusepb/deps/fuse/hacking/coding_style.txt`
 
 ## Repository Layout
 - `Makefile`: preferred top-level build entry point
 - `fusepb/Fuse.xcodeproj`: app project
 - `fusepb/Makefile`: regenerates derived files
 - `fusepb/scripts/`: dependency/bootstrap scripts
-- `fuse/unittests/`: built-in emulator unit tests
-- `fuse/z80/`: Z80 core and standalone core test
-- `fuse/hacking/`: coding style and maintainer docs
+- `fusepb/deps/fuse/unittests/`: built-in emulator unit tests
+- `fusepb/deps/fuse/z80/`: Z80 core and standalone core test
+- `fusepb/deps/fuse/hacking/`: coding style and maintainer docs
 
 ## Build Commands
 Run commands from the repo root unless noted otherwise.
@@ -55,7 +54,7 @@ From the repo root:
 ```sh
 make test
 ```
-This runs the `FuseQuickLookTests` Xcode scheme. Requires a macOS host with Xcode and the `fuse` submodule checked out.
+This runs the `FuseQuickLookTests` Xcode scheme. Requires a macOS host with Xcode.
 Tests live in `fusepb/tests/` and cover `FuseQuickLookImage`, `FuseQuickLookPreview`, and `FuseQuickLookThumbnail`.
 
 ### Running a single Quick Look test
@@ -65,35 +64,16 @@ make test-only TEST=FuseQuickLookImageTests/test_scr_file_produces_bitmap_image
 ```
 Substitute the target class and method name separated by `/`.
 
-### Z80 core test
-From `fuse/`:
+### Emulator tests
+After `make fuse`, run from the wrapper root:
 ```sh
-make test
+make test-core
+make test-host-reference
+make test-host-rom
 ```
-This builds and runs `z80/coretest` and diffs against `z80/tests/tests.expected`.
-
-### Built-in emulator unit tests
-After building the binary, run:
-```sh
-./fuse --unittests
-```
-Unit-test source lives in `fuse/unittests/unittests.c` and is compiled into the app.
-
-### Running a single core/Z80 test
-There is no built-in single-test filter.
-To run one unit test:
-1. Edit `fuse/unittests/unittests.c`.
-2. In `unittests_run()`, temporarily call only the target test.
-3. Rebuild.
-4. Run `./fuse --unittests`.
-Current top-level test functions include:
-- `contention_test()`
-- `floating_bus_test()`
-- `floating_bus_merge_test()`
-- `mempool_test()`
-- `paging_test()`
-- `debugger_disassemble_unittest()`
-There is likewise no documented single-case selector for `make test` in `fuse/z80/`.
+The reference harness verifies and builds a temporary copy of the release.
+Do not configure, generate files or edit tests in the vendor tree.
+For standalone Z80 tests see `.github/workflows/intel-build.yml`.
 
 ## Formatting
 - Use 2-space indentation.
@@ -158,10 +138,10 @@ Apply these when SwiftUI is already in use for a view or pane.
 ## Generated Files
 Do not hand-edit generated files unless you are intentionally editing generated output.
 Examples:
-- `$(DERIVED_FILE_DIR)/generated/settings.m`, `settings.h`, `settings_core.inc`, `settings_cocoa.h` from `fuse/settings.dat` and the Cocoa generators
-- `$(DERIVED_FILE_DIR)/generated/options.m`, `options.h`, `options_cocoa.h` from `fuse/ui/options.dat` via `fusepb/options*.pl`
-- `$(DERIVED_FILE_DIR)/generated/z80/` from opcode `.dat` files via `fuse/z80/z80.pl`
-- `$(DERIVED_FILE_DIR)/generated/debugger/` from `fuse/debugger/commandl.l` and `commandy.y`
+- `$(DERIVED_FILE_DIR)/generated/settings.m`, `settings.h`, `settings_core.inc`, `settings_cocoa.h` from `fusepb/deps/fuse/settings.dat` and the Cocoa generators
+- `$(DERIVED_FILE_DIR)/generated/options.m`, `options.h`, `options_cocoa.h` from `fusepb/deps/fuse/ui/options.dat` via `fusepb/options*.pl`
+- `$(DERIVED_FILE_DIR)/generated/z80/` from opcode `.dat` files via `fusepb/deps/fuse/z80/z80.pl`
+- `$(DERIVED_FILE_DIR)/generated/debugger/` from `fusepb/deps/fuse/debugger/commandl.l` and `commandy.y`
 Edit generator inputs, then run `make fuse` or build the Fuse scheme in Xcode. Xcode owns Settings, Options, Z80 and debugger outputs per target and configuration. Automated generation tests pass an explicit temporary `CORE_GEN_DIR`; there is no standalone default.
 
 ## macOS-Specific Rules
@@ -180,7 +160,7 @@ Edit generator inputs, then run `make fuse` or build the Fuse scheme in Xcode. X
 - Prefer small, local changes.
 - Do not replace existing patterns with modern abstractions without a concrete need.
 - Do not touch vendored third-party code under `fusepb/deps/` unless required.
-- When changing `fuse/`, consult `fuse/AGENTS.md` for deeper subsystem notes.
+- Verify `HEAD:fusepb/deps/fuse` matches the release tree after each import.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:ca08a54f -->
 ## Beads Issue Tracker

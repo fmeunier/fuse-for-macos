@@ -29,8 +29,6 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
       - name: Verify native Intel host
         run: |
@@ -85,19 +83,20 @@ jobs:
       - name: Run standalone Z80 core tests natively
         run: |
           # Use the Fuse target's Deployment outputs, not the Development test bundle.
+          core=fusepb/deps/fuse
           generated="$INTEL_ROOT/objects/Fuse.build/Deployment/Fuse.build/DerivedSources/generated"
           deps="$INTEL_ROOT/objects/Fuse.build/DerivedSources/deps"
           xcrun clang -arch x86_64 -mmacosx-version-min=14.4 -DCORETEST -Wl,-dead_strip \
-            -I"$generated" -Ifusepb -Ifuse -Ifuse/z80 \
+            -I"$generated" -Ifusepb -I"$core" -I"$core/z80" \
             -I"$deps/libspectrum-prefix/include" \
             -I"$deps/libgcrypt-prefix/include" -I"$deps/libgpg-error-prefix/include" \
-            fuse/z80/coretest.c fuse/z80/z80.c fuse/z80/z80_ops.c \
+            "$core/z80/coretest.c" "$core/z80/z80.c" "$core/z80/z80_ops.c" \
             "$deps/libspectrum-prefix/lib/libspectrum.a" \
             "$deps/libgcrypt-prefix/lib/libgcrypt.a" \
             "$deps/libgpg-error-prefix/lib/libgpg-error.a" \
             -lz -lbz2 -liconv -o "$INTEL_ROOT/coretest"
-          "$INTEL_ROOT/coretest" fuse/z80/tests/tests.in > "$INTEL_ROOT/z80.actual"
-          diff -u fuse/z80/tests/tests.expected "$INTEL_ROOT/z80.actual"
+          "$INTEL_ROOT/coretest" "$core/z80/tests/tests.in" > "$INTEL_ROOT/z80.actual"
+          diff -u "$core/z80/tests/tests.expected" "$INTEL_ROOT/z80.actual"
 
       - name: Ad-hoc sign nested components and app
         run: |

@@ -71,7 +71,7 @@
   NSBitmapImageRep *reference;
   NSUInteger i;
 
-  reference = [self bitmapImageRepWithContentsOfURL:[self fixtureURL:@"../fuse/lib/keyboard.png"]];
+  reference = [self bitmapImageRepWithContentsOfURL:[self fixtureURL:@"deps/fuse/lib/keyboard.png"]];
   XCTAssertNotNil( reference );
 
   for( i = 0; i < [points count]; i++ ) {
@@ -158,7 +158,7 @@
   NSBitmapImageRep *bitmap;
 
   image = [[[FuseQuickLookImage alloc]
-             initWithContentsOfURL:[self fixtureURL:@"../fuse/lib/keyboard.scr"]] autorelease];
+             initWithContentsOfURL:[self fixtureURL:@"deps/fuse/lib/keyboard.scr"]] autorelease];
   bitmap = [image bitmapImageRep];
 
   XCTAssertEqual( [image libspectrumClass], LIBSPECTRUM_CLASS_SCREENSHOT );
@@ -283,7 +283,7 @@
   NSSize canvas;
 
   image = [[[FuseQuickLookImage alloc]
-             initWithContentsOfURL:[self fixtureURL:@"../fuse/lib/keyboard.scr"]] autorelease];
+             initWithContentsOfURL:[self fixtureURL:@"deps/fuse/lib/keyboard.scr"]] autorelease];
   canvas = [image canvasSize];
 
   /* Standard Spectrum screens are 256x192 pixels */

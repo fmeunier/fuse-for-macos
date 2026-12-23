@@ -102,10 +102,10 @@ def compile_ui(ui, *flags):
   deps = ROOT / 'fusepb/build/Fuse.build/DerivedSources/deps'
   compiler = ['xcrun', 'clang', '-fblocks', '-flto', *flags,
               '-Ifusepb/build/Fuse.build/Deployment/Fuse.build/DerivedSources/generated',
-              '-Ifusepb/models', '-Ifusepb', '-Ifuse',
+              '-Ifusepb/models', '-Ifusepb', '-Ifusepb/deps/fuse',
               '-I' + str(deps / 'libgcrypt-prefix/include'),
               '-I' + str(deps / 'libgpg-error-prefix/include')]
-  subprocess.run(compiler + ['-DENABLE_AUTOMATION', '-c', 'fuse/ui.c', '-o', str(ui)],
+  subprocess.run(compiler + ['-DENABLE_AUTOMATION', '-c', 'fusepb/deps/fuse/ui.c', '-o', str(ui)],
                  cwd=ROOT, check=True)
   return compiler
 

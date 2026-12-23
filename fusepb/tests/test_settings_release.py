@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 PB = Path(__file__).resolve().parents[1]
-FUSE = PB.parent / 'fuse'
+FUSE = PB / 'deps/fuse'
 GENERATED = PB / 'build/Fuse.build/Deployment/Fuse.build/DerivedSources/generated'
 TAG = 'fuse-1.10.2'
 # From babca4bd541aba6015783ea5c0bda5c0e2345d9b, not the current checkout.

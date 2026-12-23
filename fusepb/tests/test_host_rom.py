@@ -85,7 +85,7 @@ def main():
     source.write_text(PROBE)
     binary = work / 'probe'
     subprocess.run(['xcrun', 'clang', '-Wall', '-Werror', '-fsanitize=address',
-                    '-Ifusepb/models', '-Ifusepb', '-Ifuse',
+                    '-Ifusepb/models', '-Ifusepb', '-Ifusepb/deps/fuse',
                     '-I', DEPS / 'libgcrypt-prefix/include',
                     '-I', DEPS / 'libgpg-error-prefix/include', source, '-o', binary],
                    cwd=ROOT, check=True)

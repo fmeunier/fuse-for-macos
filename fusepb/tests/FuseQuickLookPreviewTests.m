@@ -150,7 +150,7 @@
   FuseQuickLookPreview *preview;
   NSData *preview_data;
 
-  preview = [self previewForFixture:@"../fuse/lib/keyboard.scr"];
+  preview = [self previewForFixture:@"deps/fuse/lib/keyboard.scr"];
   preview_data = [preview previewData];
 
   XCTAssertEqual( [preview previewKind], FUSE_QUICKLOOK_PREVIEW_IMAGE_DATA );
@@ -236,7 +236,7 @@
      -buildBitmapPreviewIfNeeded sees a content_type_identifier already cached.
      Previously the method unconditionally overwrote the ivar, leaking the first
      copy under MRC. */
-  preview = [self previewForFixture:@"../fuse/lib/keyboard.scr"];
+  preview = [self previewForFixture:@"deps/fuse/lib/keyboard.scr"];
   XCTAssertEqualObjects( [preview contentTypeIdentifier], @"public.png" );
   XCTAssertNotNil( [preview previewData] );
   XCTAssertEqualObjects( [preview contentTypeIdentifier], @"public.png" );

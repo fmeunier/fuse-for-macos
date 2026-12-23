@@ -118,7 +118,7 @@ FUSE_CODESIGN_TIMESTAMP =
 .PHONY: fuse archive adhoc test test-core test-disk-save test-host-reference test-worker-lifecycle test-only analyze notarize notarize-submit notarize-status notarize-log notarize-wait notarize-staple notarize-reset embed-sparkle resign-sparkle dist sparkle-zip sparkle-key-setup sparkle-key-public sparkle-key-check sparkle-release-notes sparkle-stage-archive sparkle-github-release sparkle-github-release-staging sparkle-appcast sparkle-appcast-from-stage sparkle-appcast-github sparkle-appcast-staging sparkle-appcast-staging-from-stage sparkle-appcast-staging-github sparkle-stage-clean list-teams clean help
 
 ## Run the Quick Look unit test suite (FuseQuickLookTests scheme).
-## Requires a macOS host with Xcode and the fuse submodule checked out.
+## Requires a macOS host with Xcode.
 test:
 	xcodebuild -project $(XCODEPROJ) -scheme FuseQuickLookTests -configuration Development \
 		-destination 'platform=macOS' \
@@ -189,7 +189,7 @@ test-only:
 		test
 
 ## Run the Xcode static analyser on the Fuse scheme.
-## Requires a macOS host with Xcode and the fuse submodule checked out.
+## Requires a macOS host with Xcode.
 analyze:
 	xcodebuild -project $(XCODEPROJ) -scheme Fuse -configuration Development \
 		-destination 'platform=macOS' \

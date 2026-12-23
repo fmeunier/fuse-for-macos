@@ -1,6 +1,16 @@
 # Release-first upstream integration
 
-## Decision and scope
+## Current maintenance policy
+
+Fuse 1.10.2 is an unmodified squashed subtree at `fusepb/deps/fuse`,
+imported from `babca4bd541aba6015783ea5c0bda5c0e2345d9b`. Follow the
+[README](../README) to import a tagged release and compare tree IDs.
+Keep Cocoa sources, generators and policy outside the subtree. Run the
+native tests and isolated host reference from a clean ordinary clone.
+The former submodule and branch instructions below document the initial
+migration only; do not repeat them for future releases.
+
+## Original decision and scope
 
 The end state is an **unmodified, vendored Fuse release**, as with libspectrum.
 The Mac wrapper owns Cocoa code, build integration, generated configuration
@@ -63,7 +73,7 @@ committed inputs, not whatever happens to be present in that directory.
 - Native UI redesign, NSConnection replacement, a new renderer and a mandatory
   switch to archive linking are outside this integration's prerequisites.
 
-## Release and branch model
+## Historical release and branch model
 
 Call the upcoming upstream release **N** and a later feedback release **N+1**;
 these labels express order, not actual version numbers or mandatory dates.

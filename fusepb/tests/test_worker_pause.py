@@ -185,7 +185,7 @@ int main(void) {
 
 def main():
   source = (ROOT / 'fusepb/models/Emulator.m').read_text()
-  header = (ROOT / 'fuse/fuse-host.h').read_text()
+  header = (ROOT / 'fusepb/deps/fuse/fuse-host.h').read_text()
   enum = header[header.index('typedef enum fuse_run_result'):header.index('} fuse_run_result;')] + '} fuse_run_result;\n'
   signatures = ('-(void) pause\n', '-(void) unpause\n', '-(void) stop\n',
                 '-(void) resolveMediaDecision:', '-(BOOL) runWorkerFrame:',

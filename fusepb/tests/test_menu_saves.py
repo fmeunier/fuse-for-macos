@@ -157,7 +157,7 @@ int main(void) {
 
 def main():
   controller = (ROOT / 'fusepb/controllers/FuseController.m').read_text()
-  core = (ROOT / 'fuse/peripherals/if1.c').read_text()
+  core = (ROOT / 'fusepb/deps/fuse/peripherals/if1.c').read_text()
   # Verify both menu callers consume a returned error, and both bridge layers
   # preserve it rather than silently converting back to void.
   for signature, selector in [('- (IBAction)save_as:', 'snapshotWrite:'),

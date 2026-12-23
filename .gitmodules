@@ -1,3 +1,0 @@
-[submodule "fuse"]
-	path = fuse
-	url = git@github.com:fmeunier/fuse.git

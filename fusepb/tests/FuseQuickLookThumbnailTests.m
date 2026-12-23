@@ -185,7 +185,7 @@
   NSBitmapImageRep *reference;
   NSUInteger i;
 
-  reference = [self bitmapImageRepWithContentsOfURL:[self fixtureURL:@"../fuse/lib/keyboard.png"]];
+  reference = [self bitmapImageRepWithContentsOfURL:[self fixtureURL:@"deps/fuse/lib/keyboard.png"]];
   XCTAssertNotNil( reference );
 
   for( i = 0; i < [points count]; i++ ) {
@@ -242,7 +242,7 @@
   FuseQuickLookThumbnail *thumbnail;
   NSBitmapImageRep *bitmap;
 
-  thumbnail = [self thumbnailForFixture:@"../fuse/lib/keyboard.scr"];
+  thumbnail = [self thumbnailForFixture:@"deps/fuse/lib/keyboard.scr"];
   bitmap = [thumbnail bitmapImageRep];
 
   XCTAssertEqual( [thumbnail thumbnailKind], FUSE_QUICKLOOK_THUMBNAIL_BITMAP );
@@ -298,7 +298,7 @@
   FuseQuickLookThumbnail *thumbnail;
   NSSize canvas_size;
 
-  thumbnail = [self thumbnailForFixture:@"../fuse/lib/keyboard.scr"];
+  thumbnail = [self thumbnailForFixture:@"deps/fuse/lib/keyboard.scr"];
   canvas_size = [thumbnail canvasSize];
 
   XCTAssertEqual( canvas_size.width, 256.0 );
@@ -873,7 +873,7 @@
   NSBitmapImageRep *bitmap;
   NSBitmapImageRep *rendered;
 
-  thumbnail = [self thumbnailForFixture:@"../fuse/lib/keyboard.scr"];
+  thumbnail = [self thumbnailForFixture:@"deps/fuse/lib/keyboard.scr"];
   bitmap = [thumbnail bitmapImageRep];
   XCTAssertNotNil( bitmap );
 
