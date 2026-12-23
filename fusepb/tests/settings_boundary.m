@@ -206,17 +206,7 @@ probe_worker( void )
   report( "settings_defaults" );
   assert( !strcmp( *settings_get_rom_setting( &source, 1, 0 ), "48.rom" ) );
   /* The upstream header's SETTINGS_ROM_COUNT is not the slot table size.
-     Exercise the Cocoa field spellings and both ends of each table. */
-#if COCOA_PINNED_SETTINGS
-  assert( settings_get_rom_setting( &source, 0, 0 ) == &source.rom_16_0 );
-  assert( settings_get_rom_setting( &source, 1, 0 ) == &source.rom_48_0 );
-  assert( settings_get_rom_setting( &source, 18, 0 ) == &source.rom_2048_0 );
-  assert( settings_get_rom_setting( &source, 19, 0 ) == &source.rom_2068_0 );
-  assert( settings_get_rom_setting( &source, 20, 0 ) == &source.rom_2068_1 );
-  assert( settings_get_rom_setting( &source, 38, 0 ) == &source.rom_se_0 );
-  assert( settings_get_rom_setting( &source, 39, 0 ) == &source.rom_se_1 );
-  assert( settings_get_rom_setting( &source, 0, 1 ) == &source.rom_interface1 );
-#else
+     Exercise the released field spellings and both ends of each table. */
   assert( settings_get_rom_setting( &source, 0, 0 ) == &source.rom_16 );
   assert( settings_get_rom_setting( &source, 1, 0 ) == &source.rom_48 );
   assert( settings_get_rom_setting( &source, 18, 0 ) == &source.rom_tc2048 );
@@ -225,7 +215,6 @@ probe_worker( void )
   assert( settings_get_rom_setting( &source, 38, 0 ) == &source.rom_spec_se_0 );
   assert( settings_get_rom_setting( &source, 39, 0 ) == &source.rom_spec_se_1 );
   assert( settings_get_rom_setting( &source, 0, 1 ) == &source.rom_interface_1 );
-#endif
   assert( !settings_get_rom_setting( &source, 40, 0 ) );
   assert( settings_get_rom_setting( &source, 13, 1 ) == &source.rom_uspeech );
   assert( !settings_get_rom_setting( &source, 14, 1 ) );

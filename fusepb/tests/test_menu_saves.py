@@ -43,7 +43,7 @@ static char *utils_safe_strdup(const char *s) { return s ? strdup(s) : NULL; }
 '''
 
 MIDDLE = r'''
-/* Exercise the worker against the actual writer on both layouts. The host
+/* Exercise the worker against the actual writer. The host
    returns a separate filename copy, not a borrowed drive pointer. */
 typedef struct { int available, inserted; char *filename; } fuse_microdrive_info;
 #define FUSE_HOST_OPERATION_OK 0
@@ -82,13 +82,9 @@ static char *cocoaui_savepanel_get_filename(NSString *title, NSArray *types) {
   uint64_t microdriveGeneration[8];
 }
 - (int)tapeWrite;
-- (int)if1MdrWrite:(int)which saveAs:(bool)saveas;
 - (void)addRecentSnapshotWithString:(NSString *)file;
 @end
 #define proxy_session self
-static BOOL tapeDirty;
-static void fuse_emulation_pause(void) { pause_count++; }
-static void fuse_emulation_unpause(void) { pause_count--; }
 @implementation TestController
 - (BOOL)canPerformPausedOperation { return pause_count > 0; }
 - (NSString *)chooseDiskPath:(NSString *)title types:(NSArray *)types {
@@ -133,20 +129,18 @@ int main(void) {
     assert(!chooser_count && !strcmp(written, "second.mdr"));
     [c forgetMicrodriveTarget:0];
     assert(pause_count == 1);
-    pause_count = 0;
-    /* The pinned nested callback still handles named saves and cancellation. */
     microdrive[1].filename = strdup("named.mdr");
-    assert(![c if1MdrWrite:1 saveAs:NO] && !strcmp(written, "named.mdr"));
-    assert([c if1MdrWrite:1 saveAs:YES]);
-    assert(!strcmp(microdrive[1].filename, "named.mdr"));
+    [c if1MdrCartSave:1 saveAs:NO];
+    assert(!chooser_count && !strcmp(written, "named.mdr"));
+    [c if1MdrCartSave:1 saveAs:YES];
+    assert(chooser_count == 1 && !strcmp(microdrive[1].filename, "named.mdr"));
     free(microdrive[1].filename);
-    assert(pause_count == 0);
+    assert(pause_count == 1);
+    pause_count = 0;
     selected = "tape.tzx"; fail_write = 1;
     assert([c tapeWrite] && [c->recents count] == 2);
     fail_write = 0; assert(![c tapeWrite] && [c->recents count] == 3);
     selected = NULL; assert([c tapeWrite]); assert(pause_count == 0);
-    selected = "nested.tzx"; assert(![c nestedTapeWrite] && tapeDirty && c->recents.count == 4);
-    selected = NULL; assert([c nestedTapeWrite] && pause_count == 0);
     free(microdrive[0].filename); [c->recents release]; [c release];
   }
   puts("menu-saves: passed (Microdrive and tape, AddressSanitizer)");
@@ -190,10 +184,8 @@ def main():
       checks.append(f'    assert(get_microdrive_no({tag}) == {slot});')
   routing = function(controller, 'static int\nget_microdrive_no(')
   worker = (ROOT / 'fusepb/models/Emulator.m').read_text()
-  nested = function(worker, '-(int) tapeWrite\n').replace('-(int) tapeWrite', '-(int) nestedTapeWrite')
   harness = (PREFIX + routing + '\n' + function(core, 'int\nif1_mdr_write(') + MIDDLE +
              function(controller, '-(int) tapeWrite\n') + '\n' +
-             nested + '\n' + function(worker, '-(int) if1MdrWrite:') + '\n' +
              function(worker, '-(void) forgetMicrodriveTarget:') + '\n' +
              function(worker, '-(void) if1MdrCartSave:') +
              SUFFIX.replace('    /* CHECK_ROUTING */', '\n'.join(checks)))

@@ -19,7 +19,7 @@ Z80_DIR = $(GEN_PATH)/z80
 DEBUGGER_DIR = $(GEN_PATH)/debugger
 Z80_FILES = opcodes_base.c z80_cb.c z80_ddfd.c z80_ddfdcb.c z80_ed.c
 Z80_OUTPUTS = $(addprefix $(Z80_DIR)/,$(Z80_FILES))
-DEBUGGER_OUTPUTS = $(addprefix $(DEBUGGER_DIR)/,commandl.c commandy.c commandy.h commandy.tab.h)
+DEBUGGER_OUTPUTS = $(addprefix $(DEBUGGER_DIR)/,commandl.c commandy.c commandy.h)
 
 core-generated: $(Z80_OUTPUTS) $(DEBUGGER_OUTPUTS)
 
@@ -31,13 +31,13 @@ settings-generated: $(SETTINGS_OUTPUTS)
 
 $(SETTINGS_OUTPUTS): Makefile CocoaSettings.pm settings-cocoa.pl $(UPSTREAM_ROOT)/settings.dat $(PERL_ROOT)/Fuse.pm | $(GEN_PATH)
 $(GEN_PATH)/settings.h: $(UPSTREAM_ROOT)/settings-header.pl
-	(cd $(UPSTREAM_ROOT) && perl "$(CURDIR)/settings-cocoa.pl" --header settings.dat) > "$@.tmp" && mv "$@.tmp" "$@"
+	(cd $(UPSTREAM_ROOT) && perl -Iperl settings-header.pl settings.dat) > "$@.tmp" && mv "$@.tmp" "$@"
 
 $(GEN_PATH)/settings_core.inc: $(UPSTREAM_ROOT)/settings.pl $(UI_ROOT)/options.dat
-	(cd $(UPSTREAM_ROOT) && perl "$(CURDIR)/settings-cocoa.pl" --core settings.dat ui/options.dat) > "$@.tmp" && mv "$@.tmp" "$@"
+	(cd $(UPSTREAM_ROOT) && perl -Iperl settings.pl settings.dat ui/options.dat) > "$@.tmp" && mv "$@.tmp" "$@"
 
 $(GEN_PATH)/settings.m: settings-startup.pl settings-preferences.pl settings-cocoa-header.pl $(UI_ROOT)/options.dat
-	(cd $(UPSTREAM_ROOT) && perl "$(CURDIR)/settings-cocoa.pl" --native settings.dat ui/options.dat) > "$@.tmp" && mv "$@.tmp" "$@"
+	(cd $(UPSTREAM_ROOT) && perl "$(CURDIR)/settings-cocoa.pl" settings.dat ui/options.dat) > "$@.tmp" && mv "$@.tmp" "$@"
 
 $(GEN_PATH)/settings_cocoa.h: settings-cocoa-header.pl
 	perl -I$(PERL_ROOT) settings-cocoa-header.pl $(UPSTREAM_ROOT)/settings.dat > "$@.tmp" && mv "$@.tmp" "$@"
@@ -74,10 +74,6 @@ $(DEBUGGER_DIR)/commandy.c: $(PARSER) Makefile | $(DEBUGGER_DIR)
 
 $(DEBUGGER_DIR)/commandy.h: | $(DEBUGGER_DIR)/commandy.c
 	test -f "$@" || $(GENERATE_PARSER)
-
-# The pinned lexer uses the Xcode spelling; the release uses debugger/commandy.h.
-$(DEBUGGER_DIR)/commandy.tab.h: $(DEBUGGER_DIR)/commandy.h
-	ln -sf commandy.h "$@"
 
 $(DEBUGGER_DIR)/commandl.c: $(UPSTREAM_ROOT)/debugger/commandl.l Makefile | $(DEBUGGER_DIR)
 	flex -o "$@" "$<"

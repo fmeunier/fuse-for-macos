@@ -39,7 +39,6 @@
 #include "pokefinder/pokefinder.h"
 #include "pokefinder/pokemem.h"
 #include "settings.h"
-#include "settings_cocoa.h"
 #include "cocoaui.h"
 #include "tape.h"
 #include "ui/scaler/scaler.h"
@@ -122,29 +121,6 @@ ui_query_message( const char *message )
 {
   return [[Emulator instance] confirm:@(message)];
 }
-
-#if COCOA_PINNED_SETTINGS
-/* Released Fuse owns the legacy tape and Microdrive writers. */
-int
-ui_tape_write( void )
-{
-  return [[Emulator instance] tapeWrite];
-}
-
-/* Only the pinned legacy driver calls this. Refuse nested host operations
-   rather than reporting a successful save and ejecting a dirty image. */
-int
-ui_disk_write( int which, int saveas )
-{
-  return [[Emulator instance] diskWrite:which saveAs:saveas != 0];
-}
-
-int
-ui_mdr_write( int which, int saveas )
-{
-  return [[Emulator instance] if1MdrWrite:which saveAs: saveas ? YES : NO];
-}
-#endif
 
 ui_confirm_joystick_t
 ui_confirm_joystick( libspectrum_joystick libspectrum_type, int inputs )

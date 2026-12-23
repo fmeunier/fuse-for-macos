@@ -883,9 +883,7 @@ check_storage( cocoa_startup_dispatch *dispatch, const char *device )
 - (void)drainInput;
 @end
 
-#if !COCOA_PINNED_SETTINGS
-/* The release exposes the physical half-rows but not the fork's key lookup.
-   Check the active-low matrix directly, excluding synthetic input. */
+/* Check the active-low matrix directly, excluding synthetic input. */
 static int
 keyboard_state( keyboard_key_name key )
 {
@@ -902,7 +900,6 @@ keyboard_state( keyboard_key_name key )
   default: assert( 0 ); return 0;
   }
 }
-#endif
 
 static void
 check_keyboard( Emulator *worker )

@@ -1,22 +1,7 @@
-/* Compile the unmodified Fuse 1.10.2 settings implementation as C.
-   Only the pinned pre-vendor fork uses the previous ROM field names. */
+/* Compile the unmodified Fuse 1.10.2 settings implementation as C. */
 #include <config.h>
 
 #include <settings.h>
-#include <settings_cocoa.h>
-
-#if COCOA_PINNED_SETTINGS
-
-/* Only the upstream slot lookup hard-codes these eight upstream names. */
-#define rom_16 rom_16_0
-#define rom_48 rom_48_0
-#define rom_tc2048 rom_2048_0
-#define rom_tc2068_0 rom_2068_0
-#define rom_tc2068_1 rom_2068_1
-#define rom_spec_se_0 rom_se_0
-#define rom_spec_se_1 rom_se_1
-#define rom_interface_1 rom_interface1
-#endif
 
 /* 1.10.2 frees the destination before reading the source. Preserve Cocoa's
    self-copy guarantee at the boundary, not in the upstream generator. */

@@ -2358,7 +2358,6 @@
 				"$(DERIVED_FILE_DIR)/generated/debugger/commandl.c",
 				"$(DERIVED_FILE_DIR)/generated/debugger/commandy.c",
 				"$(DERIVED_FILE_DIR)/generated/debugger/commandy.h",
-				"$(DERIVED_FILE_DIR)/generated/debugger/commandy.tab.h",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;

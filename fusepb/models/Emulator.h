@@ -202,8 +202,6 @@ BOOL cocoa_capture_machine_error( const char *message );
 
 -(ui_confirm_save_t) confirmSave:(NSString*)theMessage;
 -(int) confirm:(NSString*)theMessage;
--(int) tapeWrite;
--(int) if1MdrWrite:(int)which saveAs:(bool)saveas;
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs;
 
 

@@ -34,7 +34,6 @@ PREFIX = r'''
 #include "fuse-engine.h"
 #include "fuse-host-media.h"
 #include "settings.h"
-#include "settings_cocoa.h"
 #include "peripherals/disk/fdd.h"
 #include "ui/uimedia.h"
 #undef NDEBUG
@@ -45,7 +44,7 @@ int fuse_emulation_paused;
 static fdd_t floppy;
 static disk_drive_info_t drive;
 static const char *chosen_path;
-static int chooser_calls, save_calls;
+static int chooser_calls;
 static ui_confirm_save_t eject_choice = UI_CONFIRM_SAVE_SAVE;
 static id controller;
 
@@ -109,20 +108,12 @@ void fuse_engine_end_operation(void) { assert(busy); busy = 0; }
 
 SUFFIX = r'''
 @end
-#if COCOA_PINNED_SETTINGS
-int ui_disk_write(int which, int saveas) {
-  save_calls++;
-  return [controller diskWrite:which saveAs:saveas != 0];
-}
-#else
-/* The release's legacy driver owns its write and frees the chooser result.
-   Native explicit saves below exercise the same worker on both layouts. */
+/* The legacy driver owns its write and frees the chooser result. */
 char *ui_media_choose_save_path(const char *name) {
   assert(!strcmp(name, drive.name) && fuse_emulation_paused == 2);
   chooser_calls++;
   return chosen_path ? utils_safe_strdup(chosen_path) : NULL;
 }
-#endif
 static void setup(void) {
   disk_close(&floppy.disk);
   memset(&floppy, 0, sizeof(floppy));
@@ -131,7 +122,7 @@ static void setup(void) {
   floppy.disk.filename = NULL;
   floppy.type = FDD_SHUGART;
   floppy.loaded = floppy.disk.dirty = 1;
-  chosen_path = NULL; chooser_calls = save_calls = 0;
+  chosen_path = NULL; chooser_calls = 0;
   eject_choice = UI_CONFIRM_SAVE_SAVE;
   [((DiskSaveController *)controller)->recents removeAllObjects];
 }
@@ -195,17 +186,11 @@ int main(void) {
     fuse_emulation_pause(); /* Native caller owns the pause. */
     busy = 1;
     assert([controller diskWrite:0 saveAs:YES]);
-#if COCOA_PINNED_SETTINGS
-    assert(disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
-#endif
     assert(floppy.loaded && floppy.disk.dirty && !chooser_calls && busy);
-    busy = save_calls = 0;
+    busy = 0;
     assert(!disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
     check_empty(); check_image("eject-save.dsk");
     assert(chooser_calls == 1);
-#if COCOA_PINNED_SETTINGS
-    assert(save_calls == 1 && [((DiskSaveController *)controller)->recents count] == 1);
-#endif
 
     /* Explicit Save As, overwrite without a chooser, and Save As to a new path. */
     setup(); chosen_path = "first.dsk";
@@ -227,7 +212,7 @@ int main(void) {
     /* Cancelling either the dirty question or chooser keeps the dirty image. */
     setup(); eject_choice = UI_CONFIRM_SAVE_CANCEL;
     assert(disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
-    assert(floppy.loaded && floppy.disk.dirty && !save_calls);
+    assert(floppy.loaded && floppy.disk.dirty && ![((DiskSaveController *)controller)->recents count]);
     eject_choice = UI_CONFIRM_SAVE_SAVE;
     assert(disk_drive_eject(FUSE_DISK_CONTROLLER_PLUS3, 0));
     assert(floppy.loaded && floppy.disk.dirty && !floppy.disk.filename);

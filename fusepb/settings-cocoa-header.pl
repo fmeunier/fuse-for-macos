@@ -64,7 +64,6 @@ print << 'CODE';
 #define FUSE_SETTINGS_COCOA_H
 
 CODE
-print "#define COCOA_PINNED_SETTINGS " . CocoaSettings::pinned( $ARGV[0] ) . "\n";
 print "typedef struct cocoa_native_settings {\n";
 for my $row ( @fields ) {
   my ( $name, $type ) = @$row;
@@ -109,9 +108,6 @@ static inline void
 cocoa_set_keyboard_joystick( int enabled )
 {
   cocoa_adapter.joy_keyboard = enabled;
-#if COCOA_PINNED_SETTINGS
-  settings_current.joy_keyboard = enabled;
-#endif
 }
 
 /* Worker only. Inputs are borrowed snapshots, not live settings. On success

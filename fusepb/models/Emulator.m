@@ -552,9 +552,6 @@ publish_machine_catalogue( void )
   /* A previous session's window state is not a request to enter full screen. */
   host.full_screen = 0;
   cocoa_prepare_typist( &host, &cocoa_adapter );
-#if COCOA_PINNED_SETTINGS
-  host.joy_keyboard = cocoa_adapter.joy_keyboard;
-#endif
   publish_video_settings( &host );
   BOOL ready = cocoa_prepare_host( &host, &resources, hostDiagnostics ) == FUSE_INIT_READY;
   settings_free( &host );
@@ -2488,36 +2485,6 @@ change_modifier( input_key key, BOOL *state, BOOL pressed )
 -(int) confirm:(NSString*)theMessage
 {
   return [proxy_session confirm:theMessage];
-}
-
--(int) tapeWrite
-{
-  /* Nested legacy save-on-eject: only the chooser crosses to AppKit. */
-  fuse_emulation_pause();
-  NSString *path = [proxy_session chooseDiskPath:@"Write Tape As" types:@[ @"tzx", @"tap", @"pzx", @"csw" ]];
-  fuse_emulation_unpause();
-  if( !path ) return 1;
-  int error = tape_write( path.fileSystemRepresentation );
-  if( !error ) [proxy_session diskSaved:path];
-  tapeDirty = YES;
-  return error;
-}
-
--(int) if1MdrWrite:(int)which saveAs:(bool)saveas
-{
-  /* Save-on-eject is nested in the legacy operation. Never re-enter the
-     worker from the panel or submit a second host operation here. */
-  NSString *path = nil;
-  if( saveas ) {
-    NSString *title = [NSString stringWithFormat:@"Write Microdrive Cartridge %i As", which + 1];
-    fuse_emulation_pause();
-    path = [proxy_session chooseDiskPath:title types:@[ @"mdr" ]];
-    fuse_emulation_unpause();
-    if( !path ) return 1;
-  }
-  int error = if1_mdr_write( which, path.fileSystemRepresentation );
-  if( !error && path ) [proxy_session diskSaved:path];
-  return error;
 }
 
 -(ui_confirm_joystick_t) confirmJoystick:(libspectrum_joystick)type inputs:(int)theInputs

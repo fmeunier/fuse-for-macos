@@ -57,35 +57,20 @@ sub slot { return $slots{$_[0]} // $_[0]; }
 sub native { return exists $native{$_[0]}; }
 sub defaults { return %defaults; }
 
-# Only the existing pinned fork has an extra conversion column. Never
-# transform a release row before handing it to either upstream generator.
-sub pinned {
-  my ( $path ) = @_;
-  open my $data, '<', $path or die "$path: $!\n";
-  while( <$data> ) {
-    return 1 if /^rom_48_0,/;
-    return 0 if /^rom_48,/;
-  }
-  die "Unknown settings layout: $path\n";
-}
-
 sub fields {
   my ( $path ) = @_;
-  my $pinned = pinned( $path );
   open my $data, '<', $path or die "$path: $!\n";
   my %rows;
   while( <$data> ) {
     next if /^\s*(?:#|$)/;
     chomp;
     my ( $name, $type, $default, @rest ) = split /\s*,\s*/;
-    next if $name eq 'recent_snapshots' || native( $name );
-    shift @rest if $pinned;
+    die "Core setting conflicts with native setting: $name\n" if native( $name ) || $name eq 'recent_snapshots';
     die "Duplicate setting $name\n" if exists $rows{$name};
     $rows{$name} = [ $type, $default, @rest ];
   }
   for my $field ( keys %slots ) {
-    my $expected = $pinned ? $slots{$field} : $field;
-    die "Missing ROM member: $expected\n" unless exists $rows{$expected};
+    die "Missing ROM member: $field\n" unless exists $rows{$field};
   }
   # Preserve the Mac keys and launch overrides independently of CLI aliases.
   $rows{joy_prompt}[3] = 'joyprompt';

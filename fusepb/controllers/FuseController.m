@@ -47,7 +47,6 @@
 #include "if1.h"
 #include "libspectrum.h"
 #include "settings.h"
-#include "settings_cocoa.h"
 #include "tape.h"
 #include "timer.h"
 #include "ui.h"
@@ -1921,16 +1920,6 @@ ui_menu_item_set_active( const char *path, int active )
   cocoa_invalidate_media_menus();
   return 0;
 }
-
-#if COCOA_PINNED_SETTINGS
-/* The pinned core omits the upstream menu path dispatcher. */
-int
-ui_menu_activate( ui_menu_item item, int active )
-{
-  cocoa_invalidate_media_menus();
-  return 0;
-}
-#endif
 
 int
 cocoaui_confirm( const char *message )
