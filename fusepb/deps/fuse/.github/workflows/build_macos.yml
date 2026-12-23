@@ -1,0 +1,75 @@
+name: Fuse App For MacOS
+run-name: Build Fuse App for MacOS / ${{ github.actor }} /
+
+# Executed upon each commit pushed, merge commit in PR
+on: [pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  libspectrum:
+    # Build libspectrum from the canonical SourceForge repository.
+    name: "Libspectrum lib (MacOS)"
+    uses: ./.github/workflows/build_libspectrum_macos_sub.yml
+    with:
+      key: fuse-app
+      libspectrum_ref: master
+
+  # Default build via SDL 2, which is easier to satisfy on current runners.
+  default-ui:
+    name: "Fuse Default UI (MacOS)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_macos_sub.yml
+    with:
+      name: Default
+      dependencies: "sdl2"
+      configure_params: "--with-sdl"
+      verify_ui: "sdl2"
+      verify_audio: "sdl"
+      verify_other: "Using SDL: 2"
+
+#########################################
+### SUPPORTED MacOS UI configurations ###
+#########################################
+
+  # NULL UI + sound
+  null-ui:
+    name: "Fuse NULL UI + sound (MacOS)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_macos_sub.yml
+    with:
+      name: "NULL UI"
+      dependencies: ""
+      configure_params: "--with-null-ui --with-audio-driver=null --enable-automation"
+      verify_ui: "null"
+      verify_audio: "null"
+      run_check: true
+
+  # GTK 3 UI
+  gtk3-ui:
+    name: "Fuse GTK 3 UI (MacOS)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_macos_sub.yml
+    with:
+      name: GTK3 UI
+      dependencies: "gtk+3"
+      configure_params: "--with-gtk"
+      verify_ui: "gtk"
+      verify_other: "Using GTK 3: yes"
+      run_check: true
+
+  # SDL 2 UI + Sound
+  sdl2-ui:
+    name: "Fuse SDL 2 UI + sound (MacOS)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_macos_sub.yml
+    with:
+      name: SDL2 UI
+      dependencies: "sdl2"
+      configure_params: "--with-sdl"
+      verify_ui: "sdl2"
+      verify_audio: "sdl"
+      verify_other: "Using SDL: 2"
+      run_check: true

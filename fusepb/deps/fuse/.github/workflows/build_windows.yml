@@ -1,0 +1,93 @@
+name: Fuse App For Windows
+run-name: Build Fuse App for Windows / ${{ github.actor }} /
+
+# Executed upon each commit pushed, merge commit in PR
+on: [pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  libspectrum:
+    # Build libspectrum and its native DLLs with MSYS2 UCRT64.
+    name: "Libspectrum lib (Windows)"
+    uses: ./.github/workflows/build_libspectrum_windows_sub.yml
+    with:
+      key: fuse-app
+      libspectrum_ref: master
+
+########################################
+### SUPPORTED Windows configurations ###
+########################################
+
+  # Win32 / 1
+  win32-ui-default:
+    name: "Fuse Win32 UI + libxml2 (Windows)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_windows_sub.yml
+    with:
+      key: "win32-ui-default"
+      dependencies: "mingw-w64-ucrt-x86_64-libxml2"
+      configure_params: "--with-win32"
+      verify_ui: "win32"
+      verify_libxml2: "yes"
+      verify_audio: "directsound"
+      run_check: true
+
+  # Win32 / 2
+  win32-ui-no-libxml2:
+    name: "Fuse Win32 UI w/o libxml2 (Windows)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_windows_sub.yml
+    with:
+      key: "win32-ui-no-libxml2"
+      dependencies: ""
+      configure_params: "--with-win32 --without-libxml2"
+      verify_ui: "win32"
+      verify_libxml2: "no"
+      verify_audio: "directsound"
+      run_check: true
+
+  # Win32 / 3
+  win32-ui-win32-sound:
+    name: "Fuse Win32 UI + win32sound (Windows)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_windows_sub.yml
+    with:
+      key: "win32-ui-win32-sound"
+      dependencies: ""
+      configure_params: "--with-win32 --with-audio-driver=win32sound"
+      verify_ui: "win32"
+      verify_libxml2: "no"
+      verify_audio: "win32sound"
+      run_check: true
+
+  # Win32 / 4
+  win32-ui-null-sound:
+    name: "Fuse Win32 UI + null sound (Windows)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_windows_sub.yml
+    with:
+      key: "win32-ui-null-sound"
+      dependencies: ""
+      configure_params: "--with-win32 --with-audio-driver=null"
+      verify_ui: "win32"
+      verify_libxml2: "no"
+      verify_audio: "null"
+      run_check: true
+
+  # SDL 2 UI + Sound
+  sdl2-ui-sdl2-sound:
+    name: "Fuse SDL 2 UI + sound (Windows)"
+    needs: [libspectrum]
+    uses: ./.github/workflows/build_windows_sub.yml
+    with:
+      key: "sdl2-ui-sdl2-sound"
+      dependencies: "mingw-w64-ucrt-x86_64-SDL2"
+      configure_params: "--without-win32 --with-sdl --with-audio-driver=sdl"
+      verify_ui: "sdl2"
+      verify_libxml2: "no"
+      verify_audio: "sdl"
+      verify_other: "Using SDL: 2"
+      run_check: true

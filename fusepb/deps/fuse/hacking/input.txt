@@ -1,0 +1,112 @@
+As of version 0.7.0, Fuse has a generalised 'input layer' designed to
+abstract out the vagaries of how each user interface handles user
+input and to help ensure consistency between the various user
+interfaces.
+
+When some input is received from the user, the user interface code
+should set up an input_event_t structure and then simply call
+input_event().
+
+input_event_t is defined as follows:
+
+typedef struct input_event_t {
+
+  input_event_type type;
+
+  union {
+
+    input_event_key_t key;
+    input_event_joystick_t joystick;
+
+  } types;
+
+} input_event_t;
+
+The 'type' member specifies what sort of input has occurred. The
+following event types are supported:
+
+* Key events
+
+  These receive event-specific data in 'types.key', which is defined
+  as
+
+typedef struct input_event_key_t {
+
+  input_key native_key;
+  input_key spectrum_key;
+
+} input_event_key_t;
+
+  The 'input_key' type is defined in input.h and specifies which key
+  this event refers to. 'native_key' is the key as produced by the
+  host, including any shift or modifier applied by the user interface;
+  it is used for widget and menu shortcuts. 'spectrum_key' is the
+  unshifted key to pass to the emulated Spectrum keyboard.
+
+  Event types:
+
+  * INPUT_EVENT_KEYPRESS
+    The key specified in types.key has been pressed.
+
+  * INPUT_EVENT_KEYRELEASE
+    The key specified in types.key has been released.
+
+* Joystick events
+
+  These receive event-specific data in 'types.joystick', which is
+  defined as
+
+typedef struct input_event_joystick_t {
+
+  int which;
+  input_key button;
+
+} input_event_joystick_t;
+
+  'which' specifies the joystick which produced this event. which == 0
+  refers to the joystick Fuse thinks of as 'Joystick 1' while which ==
+  1 refers to 'Joystick 2'. 'button' refers to the state of the
+  joystick, and can take one of the following values:
+
+  * INPUT_JOYSTICK_UP
+  * INPUT_JOYSTICK_DOWN
+  * INPUT_JOYSTICK_LEFT
+  * INPUT_JOYSTICK_RIGHT
+  * INPUT_JOYSTICK_FIRE_1
+  * INPUT_JOYSTICK_FIRE_2
+  * INPUT_JOYSTICK_FIRE_3
+  * INPUT_JOYSTICK_FIRE_4
+  * INPUT_JOYSTICK_FIRE_5
+  * INPUT_JOYSTICK_FIRE_6
+  * INPUT_JOYSTICK_FIRE_7
+  * INPUT_JOYSTICK_FIRE_8
+  * INPUT_JOYSTICK_FIRE_9
+  * INPUT_JOYSTICK_FIRE_10
+  * INPUT_JOYSTICK_FIRE_11
+  * INPUT_JOYSTICK_FIRE_12
+  * INPUT_JOYSTICK_FIRE_13
+  * INPUT_JOYSTICK_FIRE_14
+  * INPUT_JOYSTICK_FIRE_15
+
+  The INPUT_JOYSTICK_FIRE_<n> constants are guaranteed to have
+  consecutive values.
+
+  Event types:
+
+  * INPUT_EVENT_JOYSTICK_PRESS
+    The joystick specified in types.joystick.which has entered the
+    state specified in types.joystick.button.
+
+  * INPUT_EVENT_JOYSTICK_RELEASE
+    The joystick specified in types.joystick.which has left the state
+    specified in types.joystick.button.
+
+input_event() returns zero on success and non-zero on error. A
+frontend which can safely collect input while the emulated machine is
+running should use input_event_dispatch() with INPUT_DISPATCH_NORMAL
+for ordinary handling and INPUT_DISPATCH_READ_TIME at a keyboard-matrix
+read; the latter applies the same physical mapping but defers UI
+actions and never invokes menus or widgets inside an instruction. See
+hacking/input-refresh.md for the read-time ordering and freshness
+rules. Focus loss should call input_cancel_physical() to clear physical
+matrix and joystick state without touching synthetic overlays.

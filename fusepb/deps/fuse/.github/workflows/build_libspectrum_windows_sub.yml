@@ -1,0 +1,106 @@
+name: Libspectrum for Windows
+run-name: Build and test Libspectrum for Windows / ${{ github.actor }} /
+
+on:
+  workflow_call:
+    inputs:
+      key:
+        type: string
+        required: true
+      libspectrum_ref:
+        type: string
+        default: master
+      use_zlib:
+        type: boolean
+        default: true
+      use_bzip2:
+        type: boolean
+        default: true
+      use_libgcrypt:
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    name: Build & Test (MSYS2 UCRT64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      LIBSPECTRUM_DIR: libspectrum
+      LIBSPECTRUM_GIT_URL: https://github.com/fuse-emulator/libspectrum
+      CPPFLAGS: -I/opt/fuse/include
+      LDFLAGS: -L/opt/fuse/lib
+      WIN32_DLL_EXPECT_FORMAT: pei-x86-64
+
+    steps:
+      # Use the workflow revision's packaging helpers, not the selected library ref.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install MSYS2 build tools and native 64-bit dependencies
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            autoconf-wrapper automake-wrapper libtool make git curl
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-bzip2 mingw-w64-ucrt-x86_64-zlib
+            ${{ inputs.use_libgcrypt && 'mingw-w64-ucrt-x86_64-libgcrypt' || '' }}
+
+      - name: Clone selected libspectrum revision
+        env:
+          LIBSPECTRUM_REF: ${{ inputs.libspectrum_ref }}
+        run: |
+          git init "$LIBSPECTRUM_DIR"
+          git -C "$LIBSPECTRUM_DIR" remote add origin "$LIBSPECTRUM_GIT_URL"
+          git -C "$LIBSPECTRUM_DIR" fetch --depth 1 origin "$LIBSPECTRUM_REF"
+          git -C "$LIBSPECTRUM_DIR" checkout FETCH_HEAD
+          git -C "$LIBSPECTRUM_DIR" rev-parse HEAD
+          gcc --version
+
+      - name: Configure libspectrum with integrated PCM WAV support
+        working-directory: ${{ env.LIBSPECTRUM_DIR }}
+        run: |
+          set -o pipefail
+          export PATH="/opt/fuse/bin:$PATH"
+          # /etc/profile resets this variable when each MSYS2 shell starts.
+          export PKG_CONFIG_PATH="/opt/fuse/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          ./autogen.sh
+          # Keep the normal static archive available for internal unit tests.
+          ./configure --prefix=/opt/fuse --with-fake-glib --with-wav-backend=pcm \
+            ${{ inputs.use_zlib == false && '--without-zlib' || '' }} \
+            ${{ inputs.use_bzip2 == false && '--without-bzip2' || '' }} \
+            ${{ inputs.use_libgcrypt == false && '--without-libgcrypt' || '' }} \
+            2>&1 | tee configure.out
+          .github/scripts/in_config.sh "selected WAV backend: pcm"
+          .github/scripts/in_config.sh "Internal GLib replacement: yes"
+          .github/scripts/in_config.sh "libgcrypt support: ${{ inputs.use_libgcrypt && 'yes' || 'no' }}"
+
+      - name: Build, test and install
+        working-directory: ${{ env.LIBSPECTRUM_DIR }}
+        run: |
+          export PATH="/opt/fuse/bin:$PATH"
+          make -j2
+          make check
+          make install-strip
+
+      - name: Stage exact runtime dependencies and notices
+        run: |
+          bash data/win32/check_win32_dll_deps.sh /opt/fuse/bin
+          bash .github/scripts/collect_windows_notices.sh /opt/fuse/bin /opt/fuse/share/fuse/3rd-party
+          pacman -Q > /opt/fuse/share/fuse/msys2-packages.txt
+          cp "$LIBSPECTRUM_DIR/COPYING" /opt/fuse/share/fuse/3rd-party/libspectrum-COPYING.txt
+          # Include native DLLs used by this build, not independently selected ones.
+          tar -cvf libspectrum-installed-windows.tar -C /opt/fuse .
+
+      - name: Upload library, runtime DLLs and package manifest
+        uses: actions/upload-artifact@v7
+        with:
+          name: libspectrum-installed-windows-ucrt64-${{ inputs.key }}
+          path: libspectrum-installed-windows.tar
