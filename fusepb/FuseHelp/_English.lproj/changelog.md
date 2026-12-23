@@ -7,20 +7,28 @@ description: This section describes the changes for recent versions of the Fuse 
 
 ### Snapshots and emulation:
 * Open EmuZWin (`.ezx`) snapshots (XJ and Fredrick Meunier). Finder also supports Quick Look previews, thumbnails and Spotlight indexing for these files.
-* Emulate floating bus behaviour on the Spectrum +2A and +3 (fixes bug #360; thanks, Woody, Nicholas Naime, Sergio Baldoví and Rob Pearmain).
-* Connect the ZX Printer independently of serial and parallel printers (fixes bug #277; thanks, Stuart Brady). See [Printer Emulation](printer.html).
-* Correct screenshot capture on Timex displays.
+* Emulate floating bus behaviour on the Spectrum +2A and +3 (fixes bug #360; thanks, Woody, Nicholas Naime, Sergio Baldoví and Rob Pearmain) (Fredrick Meunier).
+* Connect the ZX Printer independently of serial and parallel printers (fixes bug #277; thanks, Stuart Brady). See [Printer Emulation](printer.html) (Fredrick Meunier).
+* Correct screenshot capture on Timex displays (Fredrick Meunier).
 
 ### Disk and tape improvements:
 * Improve reading of extended DSK images with oversized tracks (fixes bug #473) (Gergely Szasz and Fredrick Meunier).
-* Track floppy drive motor state even when no disk is inserted, and reject truncated UDI disk image headers.
-* Avoid repeatedly checking for loader patterns during accelerated loading (patch #530) and report reset failures during tape autoload.
+* Track floppy drive motor state even when no disk is inserted, and reject truncated UDI disk image headers (Fredrick Meunier).
+* Avoid repeatedly checking for loader patterns during accelerated loading (patch #530) and report reset failures during tape autoload (Fredrick Meunier).
 
 ### macOS improvements:
-* Keep the debugger window open without blocking the rest of the application while emulation is stopped.
-* Stop RZX recording or playback before resetting or changing machines.
-* Fix a crash when saving a modified +3 disk during ejection and improve error reporting when saving media.
-* Fix overlapping controls and delayed menus in Real Joystick Setup. Start normally when a configured joystick is disconnected, without losing its settings.
+* Reduce the time the emulator window appears blank at startup and fix missed screen updates when entering or leaving full screen while paused (Fredrick Meunier).
+* Prevent a burst of fast emulation when resuming with sound disabled (Fredrick Meunier).
+* Release joystick inputs when the emulator loses focus (Fredrick Meunier).
+* Fix missed key presses and releases when macOS sends Recreated ZX Spectrum keyboard events without a character (fixes bug #56) (Fredrick Meunier).
+* Fix overlapping controls and delayed menus in Real Joystick Setup. Start normally when a configured joystick is disconnected, without losing its settings (Fredrick Meunier).
+* Keep the debugger window open without blocking the rest of the application while emulation is stopped. Refresh the debugger after a reset and let Command-Q quit Fuse even when the debugger is the active window (Fredrick Meunier).
+* Stop RZX recording or playback before resetting or changing machines (Fredrick Meunier).
+* Preserve saved machine and peripheral settings when Fuse temporarily falls back to a different configuration because a ROM is missing (Fredrick Meunier).
+* Open SCR and MLT screen images when launching Fuse from the Finder (Fredrick Meunier).
+* Fix a crash when saving a modified +3 disk during ejection and improve error reporting when saving media (Fredrick Meunier).
+* Fix New, Open and Write Protect for Microdrive 2 so they no longer affect Microdrive 1. Remember where a new cartridge was first saved so subsequent saves don't ask for a filename again (Fredrick Meunier).
+* Fix Save and Close for DivMMC and ZXMMC cards, and prompt to save modified cards when quitting (Fredrick Meunier).
 
 ## What's new in Fuse for macOS 1.10.1
 
