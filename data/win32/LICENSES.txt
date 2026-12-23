@@ -1,0 +1,131 @@
+Format: http://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Fuse - the Free Unix Spectrum Emulator
+Upstream-Contact: fuse-emulator-devel@lists.sourceforge.net
+Source: https://sourceforge.net/projects/fuse-emulator/
+
+Files: *
+Copyright: 1999-2026 Philip Kendall and others
+License: GPL-2+
+  The complete text of the license can be found in the file COPYING.txt
+Comment:
+  See the AUTHORS.txt file for details on other contributors.
+  .
+  Files are assumed to be under the same license terms as the application
+  as a whole unless otherwise explicitly stated in the file.
+  .
+  This program is built using MinGW-w64 together with additional runtime
+  libraries from the MSYS2 UCRT64 build environment. Third-party notices are
+  stored in the 3rd-party directory.
+
+Files: libspectrum-*.dll
+Copyright: 1999-2026 Philip Kendall and others
+License: GPL-2+
+  The complete text of the license can be found in COPYING.txt.
+  Additional third-party notices, when present, can be found in the
+  3rd-party directory.
+
+Files: libgcc_s_*-1.dll libstdc++-6.dll libatomic-1.dll
+Copyright: 1987-2026 Free Software Foundation, Inc.
+License: GPL-3+ and GCC-Runtime-Library-Exception-3.1
+  The corresponding notices copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: libwinpthread-1.dll
+Copyright: 2011-2026 mingw-w64 project
+License: MIT
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: libgpg-error-0.dll
+Copyright: 2003-2026 g10 Code GmbH
+License: LGPL-2.1+
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: libgcrypt-20.dll
+Copyright: 1989-2026 Free Software Foundation, Inc.
+           2012-2026 g10 Code GmbH
+License: LGPL-2.1+
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: libpng16-16.dll
+Copyright: 1995-2026 The PNG Reference Library Authors
+License: libpng
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: zlib1.dll
+Copyright: 1995-2026 Jean-loup Gailly and Mark Adler
+License: Zlib
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: libbz2-1.dll
+Copyright: 1996-2026 Julian R Seward and others
+License: BSD-style
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: libxml2-*.dll
+Copyright: 1998-2026 Daniel Veillard and others
+License: MIT
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: libiconv-2.dll libcharset-1.dll
+Copyright: 1999-2026 Free Software Foundation, Inc.
+License: LGPL-2.1+
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: libintl-8.dll
+Copyright: 1995-2026 Free Software Foundation, Inc.
+License: LGPL-2.1+
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: liblzma-5.dll
+Copyright: 2009-2026 Tukaani Project and contributors
+License: public-domain and LGPL-2.1+
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: SDL2.dll
+Copyright: 1997-2026 Sam Lantinga and SDL contributors
+License: Zlib
+  The corresponding notice copied from the build environment can be found in
+  the 3rd-party directory.
+
+Files: roms\{128-?.rom,48.rom,plus2-?.rom,plus3-?.rom,tc2048.rom}
+Copyright: Amstrad
+License: distribution-allowed
+  See roms\README.copyright for further information.
+
+Files: roms\{disciple.rom,plusd.rom}
+Copyright: Datel Microelectronics
+License: distribution-allowed
+  See roms\README.copyright for further information.
+
+Files: roms\plus3e-?.rom
+Copyright: Amstrad and Garry Lancaster
+License: distribution-allowed
+  See roms\README.copyright for further information.
+
+Files: roms\se-?.rom
+Copyright: 1999-2013 Andrew Owen
+           1989-1990 BetaSoft
+           1981 Nine Tiles Networks Ltd
+License: GPL-2+
+  The complete text of the license can be found in COPYING.txt.
+  See roms\README.copyright for further information.
+
+Files: roms\speccyboot-1.4.rom
+Copyright: 2009 Patrick Persson
+License: MIT
+  See roms\README.copyright for further information.
+
+Files: roms\tc2048-?.rom roms\tc2068-?.rom
+Copyright: Amstrad and Timex
+License: distribution-allowed
+  See roms\README.copyright for further information.

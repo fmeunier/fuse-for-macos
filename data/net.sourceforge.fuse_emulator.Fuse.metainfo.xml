@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2018-2026 The Fuse development team -->
+<component type="desktop">
+  <id>net.sourceforge.fuse_emulator.Fuse</id>
+  <provides>
+    <id>net.sf.fuse_emulator.desktop</id>
+  </provides>
+  <replaces>
+    <id>net.sf.fuse_emulator.desktop</id>
+  </replaces>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0+</project_license>
+  <name>Fuse</name>
+  <summary>Sinclair ZX Spectrum Emulator</summary>
+  <categories>
+    <category>Game</category>
+    <category>Emulator</category>
+  </categories>
+  <releases>
+    <release date="2026-12-05" version="1.10.2">
+      <description>
+        <ul>
+          <li>Implemented floating bus behaviour for the Spectrum +2A and +3</li>
+          <li>Improved EDSK disk handling and preserved tapes after failed saves</li>
+          <li>Added joystick vertical axis inversion and independent printer connection controls</li>
+          <li>Added EmuZWin snapshot support</li>
+          <li>Fixed Timex screenshot capture and improved startup failure cleanup</li>
+          <li>Various other minor bug fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2026-10-30" version="1.10.1">
+      <description>
+        <ul>
+          <li>Improved tape recording accuracy with tape traps disabled, corrected playback timing and added ROM tape-trap support for standard PZX blocks</li>
+          <li>Improved AY sound accuracy</li>
+          <li>Improved audio buffering and pacing for ALSA, Core Audio and SDL2 to reduce latency where possible</li>
+          <li>Fixed Timex cartridge mapping, reset and snapshot restoration</li>
+          <li>Fixed stuck joystick inputs after resetting or loading snapshots</li>
+          <li>Fixed corrupted movie frames when recording RZX playback</li>
+          <li>Fixed rendering at the screen edge with composite 3x scalers</li>
+          <li>Improved tape browser text and details, with extended character support in widget UIs</li>
+          <li>Removed legacy 8-bit audio output support</li>
+          <li>Various other minor bug fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2026-09-24" version="1.10.0">
+      <description>
+        <ul>
+          <li>Expanded tape-loader detection and acceleration, allowing more games to load quickly and without manual tape control</li>
+          <li>Improved tape signal handling and loading audio for greater compatibility and accuracy</li>
+          <li>Improved legacy Spectaculator and SPIN RZX playback and interoperability with other RZX players</li>
+          <li>Added support for 16K Interface 1 ROMs and reliable snapshot restoration</li>
+          <li>Enabled DISCiPLE on 128K machines and improved +D peripheral accuracy</li>
+          <li>Improved GTK3 fullscreen controls and desktop application integration</li>
+          <li>Improved composite scaler performance and tape browser information</li>
+          <li>Various other minor bug fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2026-08-26" version="1.9.2">
+      <description>
+        <ul>
+          <li>Improved ZX Spectrum Beeper emulation</li>
+          <li>Automatically select the appropriate speaker response for each emulated machine</li>
+          <li>Improved tape trap handling and accuracy</li>
+          <li>Improved GTK3 and SDL2 display rendering performance</li>
+          <li>Preserved snapshot peripheral ROMs across soft resets</li>
+          <li>Various other minor bug fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2026-07-25" version="1.9.1">
+      <description>
+        <ul>
+          <li>GTK3: added freely resizable, aspect-ratio-preserving display scaling and improved fullscreen behaviour</li>
+          <li>Improved PAL composite scaler chroma blending across lines</li>
+          <li>Improved tape header names by decoding BASIC tokens and symbols</li>
+          <li>Fall back to default settings if loading the settings file fails</li>
+          <li>Debugger: corrected decimal rendering of large values</li>
+          <li>Various other minor bug fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2026-06-15" version="1.9.0">
+      <description>
+        <ul>
+          <li>Added NTSC TV output and replaced the PAL TV filters</li>
+          <li>GTK3 improved Wayland support</li>
+          <li>SDL2 switched to layout-aware keyboard mapping</li>
+          <li>Debugger: added modulo (%) and bit-shift (&lt;&lt;, &gt;&gt;) operators to the expression evaluator</li>
+          <li>Removed support for libjsw</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2026-05-11" version="1.8.0">
+      <description>
+        <ul>
+          <li>Added SDL 2 compatibility</li>
+          <li>2× display scaler is now the default for better usability on modern screens</li>
+          <li>GTK2 support removed</li>
+          <li>Improved display rendering performance</li>
+          <li>Fixed redraw seams in GTK3</li>
+          <li>Debugger: removed $-prefixed hex digit syntax</li>
+          <li>Debugger: fixed missing bit number in DD/FD CB disassembly</li>
+          <li>Various compiler warning fixes and build improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2026-03-24" version="1.7.0">
+      <description>
+        <ul>
+          <li>Added Currah μSpeech emulation</li>
+          <li>More accurate AM29F010B flash ROM handling</li>
+          <li>Improved EDSK disk image handling</li>
+          <li>Fixed the uPD765 FDC SCAN bug, allowing formatting on CP/M Plus and Fuzix</li>
+          <li>Improved TTX2000S teletext handling</li>
+          <li>Improved Spectranet socket interrupt behaviour</li>
+          <li>Added support for loading .S snapshot files</li>
+          <li>Better emulation accuracy and performance</li>
+          <li>Several UI fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2021-03-01" version="1.6.0">
+      <description>
+        <ul>
+          <li>Added TTX2000S emulation</li>
+          <li>New 4X scalers</li>
+          <li>Several UI fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2018-12-11" version="1.5.7">
+      <description>
+        <ul>
+          <li>Improved Kempston mouse handling</li>
+          <li>Several UI fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2018-08-08" version="1.5.6">
+      <description>
+        <ul>
+          <li>Z80 flags register is now correct after SCF and CCF</li>
+          <li>Accelerate Alkatraz, Search and Dinaload loaders</li>
+          <li>Bug fixes</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2018-07-01" version="1.5.5">
+      <description>
+        <ul>
+          <li>Improve sound accuracy on Unix 64 bits systems</li>
+          <li>Bug fixes</li>
+        </ul>
+      </description>
+    </release>
+    <release date="2018-06-06" version="1.5.4">
+      <description>
+        <ul>
+          <li>Bug fixes</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+  <description>
+    <p>
+      Fuse is an emulator of the Sinclair ZX Spectrum home
+      computer. It supports all of the original models and some
+      clones, with quite faithful emulation of the display and
+      sound.
+    </p>
+    <p>
+      Fuse can load most formats of snapshots, tapes and floppy disks
+      and it can emulate many peripherals such as joysticks, printers,
+      storage devices and network interfaces, among others.
+    </p>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Fuse running the 128 BASIC editor</caption>
+      <image>
+        https://fuse-emulator.sourceforge.net/screens/AppStream/fuse1.png
+      </image>
+    </screenshot>
+    <screenshot>
+      <caption>Fuse loading The Lords of Midnight</caption>
+      <image>
+        https://fuse-emulator.sourceforge.net/screens/AppStream/fuse2.png
+      </image>
+    </screenshot>
+    <screenshot>
+      <caption>Fuse running Head Over Heels</caption>
+      <image>
+        https://fuse-emulator.sourceforge.net/screens/AppStream/fuse3.png
+      </image>
+    </screenshot>
+    <screenshot>
+      <caption>The Fuse debugger window</caption>
+      <image>
+        https://fuse-emulator.sourceforge.net/screens/AppStream/fuse4.png
+      </image>
+    </screenshot>
+  </screenshots>
+  <developer id="net.sourceforge.fuse-emulator"><name>The Fuse development team</name></developer>
+  <update_contact>fuse-emulator-devel_AT_lists.sourceforge.net</update_contact>
+  <url type="homepage">https://fuse-emulator.sourceforge.net/</url>
+  <url type="bugtracker">https://sourceforge.net/p/fuse-emulator/bugs/</url>
+  <content_rating type="oars-1.1"/>
+  <launchable type="desktop-id">net.sourceforge.fuse_emulator.Fuse.desktop</launchable>
+</component>
