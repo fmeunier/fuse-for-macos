@@ -5,7 +5,7 @@ description: This section describes the changes for recent versions of the Fuse 
 
 ## What's new in Fuse for macOS 1.10.2
 
-### Snapshots and emulation:
+### Emulation core improvements:
 * Open EmuZWin (`.ezx`) snapshots (XJ and Fredrick Meunier). Finder also supports Quick Look previews, thumbnails and Spotlight indexing for these files.
 * Emulate floating bus behaviour on the Spectrum +2A and +3 (fixes bug #360; thanks, Woody, Nicholas Naime, Sergio Baldoví and Rob Pearmain) (Fredrick Meunier).
 * Connect the ZX Printer independently of serial and parallel printers (fixes bug #277; thanks, Stuart Brady). See [Printer Emulation](printer.html) (Fredrick Meunier).
