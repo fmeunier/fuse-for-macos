@@ -45,13 +45,16 @@ jobs:
           restore-keys: |
             macos-15-x86_64-brew-
 
+      # Use a prebuilt Ruby instead of compiling Homebrew Ruby dependencies on Intel.
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+
       - name: Install build tools
         run: |
-          brew install ruby autoconf automake libtool
-          export PATH="$(brew --prefix ruby)/bin:$PATH"
-          gem install jekyll bundler
-          echo "$(brew --prefix ruby)/bin" >> "$GITHUB_PATH"
-          ruby -e 'puts Gem.bindir' >> "$GITHUB_PATH"
+          brew install autoconf automake libtool
+          gem install jekyll bundler --no-document
 
       - name: Build Fuse and run native Quick Look tests
         run: |
